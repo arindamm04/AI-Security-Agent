@@ -1,8 +1,8 @@
 """
 LangGraph multi-agent pipeline.
 
-Phase 1 graph:  plan -> search -> summarize -> write -> verify --(fail, with issues)--> write
-                                                               \--(pass or max tries)--> END
+Phase 1 graph:  plan -> search -> summarize -> write -> verify +-(fail, with issues)--> write
+                                                               +-(pass or max tries)--> END
 - Planner   splits the topic into sub-questions
 - Search    runs real web search (Tavily) and keeps the most relevant evidence
 - Summarize turns evidence into cited notes
