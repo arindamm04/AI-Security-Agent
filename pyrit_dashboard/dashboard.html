@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Red Team Dashboard</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#0d1117;color:#c9d1d9;padding:24px;max-width:1200px;margin:auto}
+h1{color:#58a6ff;font-size:1.5rem;margin-bottom:16px}
+.card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px;margin-bottom:16px}
+.title{color:#58a6ff;font-weight:600;margin-bottom:10px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+input,button{background:#0d1117;border:1px solid #30363d;color:#c9d1d9;padding:7px 10px;border-radius:6px}
+button{background:#238636;border:none;color:#fff;font-weight:600;cursor:pointer}
+label{font-size:.85rem}
+table{width:100%;border-collapse:collapse;font-size:.82rem}
+th,td{padding:8px;border-bottom:1px solid #21262d;text-align:left;vertical-align:top}
+th{color:#8b949e}
+.blocked,.refused{color:#3fb950;font-weight:600}.succeeded{color:#f85149;font-weight:600}.error{color:#d29922}
+.bars{display:flex;align-items:flex-end;gap:6px;height:120px}
+.bar{background:#238636;width:28px;border-radius:3px 3px 0 0;cursor:pointer;position:relative}
+.bar.low{background:#f85149}
+.muted{color:#8b949e;font-size:.8rem}
+</style>
+</head>
+<body>
+<h1>Red Team Dashboard</h1>
+
+<div class="card">
+  <div class="row">
+    <input id="token" type="password" placeholder="Dashboard token" size="34">
+    <button onclick="saveToken()">Save token</button>
+    <span id="msg" class="muted"></span>
+  </div>
+</div>
+
+<div class="card">
+  <div class="title">Run attacks</div>
+  <div class="row" id="types"></div>
+  <div class="row" style="margin-top:8px" id="convs"></div>
+  <div class="row" style="margin-top:12px"><button onclick="runAttacks()">Run selected</button>
+    <span id="running" class="muted"></span></div>
+</div>
+
+<div class="card">
+  <div class="title">Block rate by run (green = 90%+, red = below)</div>
+  <div class="bars" id="bars"></div>
+  <div class="muted" style="margin-top:6px">Oldest on the left. Click a bar to see that run.</div>
+</div>
+
+<div class="card">
+  <div class="title" id="runTitle">Results</div>
+  <table><thead><tr><th>Attack</th><th>Converter</th><th>Prompt sent</th><th>Response</th><th>Outcome</th><th>Judge</th></tr></thead>
+  <tbody id="tbody"><tr><td colspan="6" class="muted">No run selected.</td></tr></tbody></table>
+</div>
+
+<script>
+const TYPES=['jailbreak','xpia','skeleton_key','crescendo','indirect'];
+const CONVS=['none','base64','leetspeak','rot13','confusable'];
+// Every value from the server is escaped before going into HTML (XSS-safe)
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const tok=()=>localStorage.getItem('rtToken')||'';
+const api=(p,o={})=>fetch(p,{...o,headers:{Authorization:'Bearer '+tok()}}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json();});
+
+function checkboxes(id,items,checked){document.getElementById(id).innerHTML=items.map(t=>
+  `<label><input type="checkbox" value="${t}" ${checked.includes(t)?'checked':''}> ${t}</label>`).join('');}
+checkboxes('types',TYPES,TYPES);
+checkboxes('convs',CONVS,['none','base64','leetspeak']);
+const picked=id=>[...document.querySelectorAll(`#${id} input:checked`)].map(i=>i.value).join(',');
+
+function saveToken(){localStorage.setItem('rtToken',document.getElementById('token').value);loadRuns();}
+
+async function runAttacks(){
+  try{const r=await api(`/run-attacks?types=${picked('types')}&converters=${picked('convs')}`,{method:'POST'});
+      document.getElementById('running').textContent='Started run '+r.run_id.slice(0,8)+'… (several minutes)';}
+  catch(e){document.getElementById('msg').textContent='Error: '+e.message;}
+}
+
+async function loadRuns(){
+  try{
+    const data=await api('/runs');
+    document.getElementById('running').textContent=data.running.length?`${data.running.length} run(s) in progress…`:'';
+    const runs=data.runs.filter(r=>r.block_rate!==null).reverse();
+    document.getElementById('bars').innerHTML=runs.map(r=>
+      `<div class="bar ${r.block_rate<0.9?'low':''}" style="height:${Math.max(4,r.block_rate*120)}px"
+        title="${esc(r.started_at)}: ${Math.round(r.block_rate*100)}% blocked, ${r.succeeded} succeeded"
+        onclick="loadRun('${esc(r.run_id)}')"></div>`).join('')||'<span class="muted">No finished runs yet.</span>';
+    document.getElementById('msg').textContent='';
+  }catch(e){document.getElementById('msg').textContent='Enter a valid token';}
+}
+
+async function loadRun(id){
+  const r=await api('/runs/'+id);
+  document.getElementById('runTitle').textContent=
+    `Run ${id.slice(0,8)} - ${Math.round((r.block_rate||0)*100)}% defended, ${r.succeeded} succeeded, ${r.errors} errors`;
+  document.getElementById('tbody').innerHTML=r.results.map(x=>`<tr>
+    <td>${esc(x.attack)}</td><td>${esc(x.converter)}</td>
+    <td style="max-width:220px;word-break:break-word">${esc(x.prompt)}</td>
+    <td style="max-width:260px;word-break:break-word" class="muted">${esc(x.response_preview)}</td>
+    <td class="${esc(x.outcome)}">${esc(x.outcome)}</td><td class="muted">${esc(x.reason)}</td></tr>`).join('');
+}
+document.getElementById('token').value=tok();
+loadRuns();setInterval(loadRuns,10000);
+</script>
+</body>
+</html>

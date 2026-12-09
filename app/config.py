@@ -98,6 +98,9 @@ class Config:
         self.trusted_proxies: int = int(data.get("TRUSTED_PROXIES", 1))
         self.injection_model: str = data.get("INJECTION_MODEL", "")  # e.g. protectai/deberta-v3-base-prompt-injection-v2
 
+        # Phase 5: hosts the SSRF guard may still fetch (only for local red-team testing)
+        self.allowed_internal_hosts: list[str] = [h.strip() for h in data.get("ALLOWED_INTERNAL_HOSTS", "").split(",") if h.strip()]
+
         # DB connection pool
         self.db_pool_min: int = int(data.get("DB_POOL_MIN", 2))
         self.db_pool_max: int = int(data.get("DB_POOL_MAX", 10))

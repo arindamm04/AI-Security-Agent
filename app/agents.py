@@ -31,6 +31,7 @@ class ResearchState(TypedDict, total=False):
     session_history: list[dict]  # prior conversation turns
     ltm_context: str             # related previous report for the writer
     sub_questions: list[str]
+    source_urls: list[str]       # Phase 5: pages the user asked us to read
     sources: list[dict]          # [{"id", "url", "title"}]
     evidence: list[dict]         # [{"source_id", "text"}]
     summaries: list[str]
@@ -41,9 +42,10 @@ class ResearchState(TypedDict, total=False):
     error: str
 
 
-def new_state(topic: str, session_id: str = "", job_id: str = "", session_history=None, ltm_context: str = "") -> ResearchState:
+def new_state(topic: str, session_id: str = "", job_id: str = "", session_history=None, ltm_context: str = "",
+              source_urls: list[str] | None = None) -> ResearchState:
     return ResearchState(
-        topic=topic, session_id=session_id, job_id=job_id,
+        topic=topic, session_id=session_id, job_id=job_id, source_urls=source_urls or [],
         session_history=session_history or [], ltm_context=ltm_context,
         sub_questions=[], sources=[], evidence=[], summaries=[],
         report="", verified=False, critique=[], iterations=0, error="",
@@ -108,14 +110,14 @@ class SearchAgent:
         self.config = config
 
     @traceable(run_type="tool", name="agent:search")
-    async def run(self, topic: str, questions: list[str]) -> tuple[list[dict], list[dict]]:
-        if not self.config.tavily_api_key:
+    async def run(self, topic: str, questions: list[str], source_urls: list[str]) -> tuple[list[dict], list[dict]]:
+        if not self.config.tavily_api_key and not source_urls:
             # No search key configured: fall back to the model's own knowledge (original behaviour)
             logger.warning("TAVILY_API_KEY not set - using model knowledge, reports will have no sources")
             text = await _tz_call(self.config, "research_summarize",
                                   f"List 5 key facts and recent developments about: {topic}")
             return [], [{"source_id": 0, "text": text}]
-        return await gather_evidence(self.config, topic, questions)
+        return await gather_evidence(self.config, topic, questions, source_urls)
 
 
 class SummarizeAgent:
@@ -212,7 +214,8 @@ class OrchestratorAgent:
 
     async def search_node(self, state: ResearchState) -> dict:
         await self._progress(state, "search", "start")
-        sources, evidence = await self.search_agent.run(state["topic"], state["sub_questions"])
+        sources, evidence = await self.search_agent.run(state["topic"], state["sub_questions"],
+                                                        state.get("source_urls", []))
         await self._progress(state, "search", "done", f"{len(sources)} sources")
         return {"sources": sources, "evidence": evidence}
 

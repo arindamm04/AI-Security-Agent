@@ -31,11 +31,23 @@ services:
       REDIS_URL: redis://redis:6379
       DATABASE_URL: postgresql://dbadmin:localpassword@postgres:5432/researchdb
       TENSORZERO_URL: http://tensorzero:3000
+      ALLOWED_INTERNAL_HOSTS: pyrit         # let the SSRF guard fetch the red-team test pages
     ports: ["8000:8000"]
     depends_on:
       redis: { condition: service_started }
       postgres: { condition: service_healthy }
       tensorzero: { condition: service_started }
+
+  pyrit:                                    # Phase 5: red team, http://localhost:8001 (local only)
+    build: { context: ., dockerfile: pyrit_dashboard/Dockerfile }
+    env_file: .env                          # needs DASHBOARD_TOKEN, REDTEAM_PASSWORD
+    environment:
+      TARGET_URL: http://app:8000
+      PUBLIC_BASE_URL: http://pyrit:8001    # how the app reaches the poisoned test pages
+      TENSORZERO_URL: http://tensorzero:3000
+      DATABASE_URL: postgresql://dbadmin:localpassword@postgres:5432/researchdb
+    ports: ["127.0.0.1:8001:8001"]          # bound to localhost: not reachable from your network
+    depends_on: [app]
 
   frontend:                                 # Phase 2: React app on http://localhost:5173
     build: { context: ., dockerfile: frontend/Dockerfile }

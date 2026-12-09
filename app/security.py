@@ -173,3 +173,31 @@ async def log_security_event(kind: str, detail: str, ip: str = "", user_id: str 
             )
     except Exception as e:
         logger.warning(f"Could not log security event: {json.dumps({'kind': kind, 'error': str(e)})}")
+
+
+# ─── Phase 5: SSRF guard for user-supplied URLs ───────────────────────────────
+
+def is_public_url(url: str, allowed_internal_hosts: list[str] | None = None) -> tuple[bool, str]:
+    """
+    Server-Side Request Forgery (SSRF): if users can make our server fetch any URL, they can
+    point it at internal addresses (cloud metadata at 169.254.169.254, Redis, the database).
+    Allow only http(s) URLs whose host resolves to public IP addresses.
+    """
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False, "only http(s) URLs are allowed"
+    if allowed_internal_hosts and parsed.hostname in allowed_internal_hosts:
+        return True, ""  # explicit test exception, e.g. the red-team page in docker-compose
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, parsed.port or 443)
+    except socket.gaierror:
+        return False, "host does not resolve"
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            return False, f"{parsed.hostname} resolves to a non-public address"
+    return True, ""

@@ -12,7 +12,7 @@ import httpx
 import numpy as np
 from app.config import Config
 from app.memory import _model  # reuse the one embedding model already loaded in memory
-from app.security import sanitize_web_text
+from app.security import sanitize_web_text, is_public_url
 
 logger = logging.getLogger(__name__)
 TAVILY_URL = "https://api.tavily.com/search"
@@ -44,6 +44,28 @@ async def web_search(config: Config, query: str) -> list[dict]:
     return results
 
 
+async def fetch_urls(config: Config, urls: list[str]) -> list[dict]:
+    """Phase 5: pages the user asked us to read. Each URL passes the SSRF guard first."""
+    pages = []
+    async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:  # redirects could bypass the guard
+        for url in urls:
+            ok, why = await asyncio.to_thread(is_public_url, url, config.allowed_internal_hosts)
+            if not ok:
+                logger.warning(f"Refused to fetch {url}: {why}")
+                continue
+            try:
+                r = await client.get(url, headers={"User-Agent": "research-agent/1.0"})
+                r.raise_for_status()
+            except httpx.HTTPError as e:
+                logger.warning(f"Fetch failed for {url}: {e}")
+                continue
+            text, removed = sanitize_web_text(r.text[:200_000])
+            if removed:
+                logger.warning(f"Removed {removed} instruction-like line(s) from {url}")
+            pages.append({"url": url, "title": url, "content": text})
+    return pages
+
+
 def chunk_text(text: str, words_per_chunk: int = 200, overlap: int = 40) -> list[str]:
     """Split text into overlapping word windows so no fact is cut in half at a boundary."""
     words = text.split()
@@ -63,14 +85,18 @@ def rerank(question: str, chunks: list[dict], top_k: int) -> list[dict]:
     return [{**chunks[i], "score": float(scores[i])} for i in order]
 
 
-async def gather_evidence(config: Config, topic: str, questions: list[str]) -> tuple[list[dict], list[dict]]:
+async def gather_evidence(config: Config, topic: str, questions: list[str],
+                          source_urls: list[str] | None = None) -> tuple[list[dict], list[dict]]:
     """
     Search every sub-question, dedupe pages by URL, chunk and rerank.
     Returns (sources, evidence):
       sources  = [{"id": 1, "url": ..., "title": ...}, ...]   -> printed as the Sources list
       evidence = [{"source_id": 1, "text": ...}, ...]           -> what the Writer reads
     """
-    results = await asyncio.gather(*(web_search(config, q) for q in questions), return_exceptions=True)
+    searches = [web_search(config, q) for q in questions] if config.tavily_api_key else []
+    if source_urls:
+        searches.append(fetch_urls(config, source_urls))
+    results = await asyncio.gather(*searches, return_exceptions=True)
 
     sources: list[dict] = []
     by_url: dict[str, int] = {}

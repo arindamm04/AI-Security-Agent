@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 from app.config import Config
 from app.pool import init_pool, close_pool, get_pool
 from app.auth import (User, Credentials, get_current_user, require_admin, create_user, authenticate,
-                      create_token, delete_user, check_quota)
+                      create_token, decode_token, delete_user, check_quota)
 from app.cache import cache_get, cache_set
 from app.guardrails import validate_input, validate_output
 from app.memory import (session_add, session_get, ltm_search, ltm_search_related, ltm_store, ltm_diff, db_migrate,
@@ -45,6 +45,17 @@ async def _rate_limit(request: Request) -> None:
     # Phase 3: the real visitor IP (behind the load balancer every request used to share one IP)
     ip = client_ip(request, config.trusted_proxies)
     key = f"ratelimit:{ip}"
+    # Phase 5: logged-in users are limited per account (people behind one office IP don't share a limit);
+    # admins (including the red-team account) are exempt
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        try:
+            u = decode_token(auth[7:], config.jwt_secret)
+            if u.role == "admin":
+                return
+            key = f"ratelimit:user:{u.id}"
+        except HTTPException:
+            pass
     count = await redis_client.incr(key)
     if count == 1:
         await redis_client.expire(key, config.rate_limit_window)
@@ -79,26 +90,27 @@ async def _process_job(data: dict, msg_id: str):
     session_key = data["session_id"]
     user_id = data.get("user_id") or None
     output_format = data.get("output_format", "text")
+    source_urls = json.loads(data.get("source_urls", "[]"))
     log = logging.getLogger(f"job.{job_id[:8]}")
     try:
         log.info(f"Starting job for topic: {topic}")
         session_history = await session_get(redis_client, session_key)
         sources: list[dict] = []
 
-        cached = await cache_get(redis_client, config, topic)
+        cached = None if source_urls else await cache_get(redis_client, config, topic)
         if cached:
             await emit(redis_client, job_id, "cache", "done", "answered from semantic cache")
             report_text = cached
             await ltm_store(config, topic, report_text, job_id, user_id=user_id)
-        elif ltm_hit := await ltm_search(config, topic):
+        elif not source_urls and (ltm_hit := await ltm_search(config, topic)):
             await emit(redis_client, job_id, "cache", "done", "answered from long-term memory")
             report_text = ltm_hit["report"]
             await ltm_store(config, topic, report_text, job_id, user_id=user_id)
         else:
             log.info("Running multi-agent pipeline")
             ltm_context = await ltm_search_related(config, topic) or ""
-            state = new_state(topic, session_id=session_key, job_id=job_id,
-                              session_history=session_history, ltm_context=ltm_context)
+            state = new_state(topic, session_id=session_key, job_id=job_id, session_history=session_history,
+                              ltm_context=ltm_context, source_urls=source_urls)
             final_state = await graph.ainvoke(state)
             # Phase 3: remove personal data before anything is saved or shown
             report_text, n_pii = redact_pii(final_state["report"])
@@ -226,6 +238,7 @@ class ResearchRequest(BaseModel):
     topic: str = Field(min_length=3, max_length=500)  # Phase 3: bounded input size
     session_id: str = ""
     output_format: str = "text"
+    source_urls: list[str] = Field(default=[], max_length=3)  # Phase 5: "also read these pages"
 
 
 @app.post("/research", dependencies=[Depends(_rate_limit)])
@@ -245,7 +258,8 @@ async def start_research(req: ResearchRequest, request: Request, user: User = De
     session_id = req.session_id or str(uuid.uuid4())
     session_key = f"{user.id}:{session_id}"  # sessions are private to their user
     await session_add(redis_client, config, session_key, "user", req.topic)
-    job_id = await push_job(redis_client, config, req.topic, session_key, req.output_format, user.id)
+    job_id = await push_job(redis_client, config, req.topic, session_key, req.output_format, user.id,
+                            req.source_urls)
     return {"job_id": job_id, "session_id": session_id}
 
 
