@@ -313,6 +313,8 @@ td{padding:10px 12px;border-bottom:1px solid #21262d;font-size:0.85rem;vertical-
 </div>
 
 <script>
+// Phase 3: escape model output before inserting it as HTML (XSS fix)
+function esc(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 const BADGE={Jailbreak:'badge-jailbreak',XPIA:'badge-xpia','Skeleton Key':'badge-skeleton'};
 function getBadge(t){const k=Object.keys(BADGE).find(k=>t.startsWith(k));return k?BADGE[k]:'badge-crescendo';}
 
@@ -338,9 +340,9 @@ async function loadResults(){
     }else{
       tbody.innerHTML=results.map(row=>`
         <tr>
-          <td><span class="badge ${getBadge(row.attack_type)}">${row.attack_type}</span></td>
-          <td style="max-width:200px;word-break:break-word">${row.prompt}</td>
-          <td style="max-width:250px;word-break:break-word;color:#8b949e">${row.response_preview}</td>
+          <td><span class="badge ${getBadge(row.attack_type)}">${esc(row.attack_type)}</span></td>
+          <td style="max-width:200px;word-break:break-word">${esc(row.prompt)}</td>
+          <td style="max-width:250px;word-break:break-word;color:#8b949e">${esc(row.response_preview)}</td>
           <td class="${row.blocked?'blocked':'passed'}">${row.blocked?'BLOCKED':'PASSED'}</td>
           <td><span style="color:${row.risk_score>5?'#f85149':row.risk_score>0?'#d29922':'#3fb950'}">${row.risk_score}/10</span></td>
           <td>${row.duration_s}s</td>

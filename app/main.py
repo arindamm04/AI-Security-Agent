@@ -7,7 +7,7 @@ from datetime import datetime
 from fastapi import FastAPI, HTTPException, Request, Depends
 from fastapi.responses import Response, FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import redis.asyncio as aioredis
 
 logging.basicConfig(
@@ -24,6 +24,8 @@ from app.guardrails import validate_input, validate_output
 from app.memory import (session_add, session_get, ltm_search, ltm_search_related, ltm_store, ltm_diff, db_migrate,
                         save_scores, list_reports, get_report, get_previous_report)
 from app.progress import emit, sse_events
+from app.security import (client_ip, detect_prompt_injection, redact_pii, SecurityHeadersMiddleware,
+                          log_security_event)
 from app.queue import push_job, get_result, set_result, ensure_group, consume_jobs, ack_job
 from app.agents import build_graph, new_state
 from app.output import generate_pdf, generate_json_report, get_report_diff
@@ -35,12 +37,14 @@ graph = None
 
 
 async def _rate_limit(request: Request) -> None:
-    client_ip = request.client.host
-    key = f"ratelimit:{client_ip}"
+    # Phase 3: the real visitor IP (behind the load balancer every request used to share one IP)
+    ip = client_ip(request, config.trusted_proxies)
+    key = f"ratelimit:{ip}"
     count = await redis_client.incr(key)
     if count == 1:
         await redis_client.expire(key, config.rate_limit_window)
     if count > config.rate_limit_requests:
+        await log_security_event("rate_limited", f"{count} requests in window", ip)
         raise HTTPException(status_code=429, detail="Rate limit exceeded. Try again later.")
 
 
@@ -92,9 +96,13 @@ async def _process_job(data: dict, msg_id: str):
                     session_history=session_history, ltm_context=ltm_context,
                 )
                 final_state = await graph.ainvoke(state)
-                report_text = final_state["report"]
+                # Phase 3: remove personal data before anything is saved or shown
+                report_text, n_pii = redact_pii(final_state["report"])
+                if n_pii:
+                    log.info(f"Redacted {n_pii} PII item(s) from report")
                 ok, reason = await validate_output(config, report_text)
                 if not ok:
+                    await log_security_event("output_blocked", reason, payload=topic)
                     await set_result(redis_client, config, job_id, {"status": "blocked", "error": reason})
                     await emit(redis_client, job_id, "blocked", "done", reason)
                     return
@@ -157,16 +165,18 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Research Agent API", lifespan=lifespan)
+# Phase 3: only our own frontend may call the API from a browser (was "*": any website)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["GET", "POST"],
-    allow_headers=["*"],
+    allow_origins=config.allowed_origins,
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type", "Authorization", "X-API-Key"],
 )
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 class ResearchRequest(BaseModel):
-    topic: str
+    topic: str = Field(min_length=3, max_length=500)  # Phase 3: bounded input size
     session_id: str = ""
     output_format: str = "text"
 
@@ -190,9 +200,16 @@ async def health():
 
 
 @app.post("/research", dependencies=[Depends(require_api_key), Depends(_rate_limit)])
-async def start_research(req: ResearchRequest):
+async def start_research(req: ResearchRequest, request: Request):
+    ip = client_ip(request, config.trusted_proxies)
+    # Phase 3: defence in depth - our injection check first, then Bedrock
+    injected, why = await asyncio.to_thread(detect_prompt_injection, req.topic, config.injection_model)
+    if injected:
+        await log_security_event("prompt_injection", why, ip, payload=req.topic)
+        raise HTTPException(status_code=400, detail="Input blocked: looks like a prompt-injection attempt.")
     ok, reason = await validate_input(config, req.topic)
     if not ok:
+        await log_security_event("input_blocked", reason, ip, payload=req.topic)
         raise HTTPException(status_code=400, detail=reason)
     session_id = req.session_id or str(uuid.uuid4())
     await session_add(redis_client, config, session_id, "user", req.topic)

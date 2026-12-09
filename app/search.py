@@ -12,6 +12,7 @@ import httpx
 import numpy as np
 from app.config import Config
 from app.memory import _model  # reuse the one embedding model already loaded in memory
+from app.security import sanitize_web_text
 
 logger = logging.getLogger(__name__)
 TAVILY_URL = "https://api.tavily.com/search"
@@ -33,7 +34,11 @@ async def web_search(config: Config, query: str) -> list[dict]:
         r.raise_for_status()
     results = []
     for item in r.json().get("results", []):
-        text = item.get("raw_content") or item.get("content") or ""
+        raw = item.get("raw_content") or item.get("content") or ""
+        # Phase 3: strip hidden instructions before any agent sees the page
+        text, removed = sanitize_web_text(raw)
+        if removed:
+            logger.warning(f"Removed {removed} instruction-like line(s) from {item['url']}")
         if text.strip():
             results.append({"url": item["url"], "title": item.get("title", item["url"]), "content": text})
     return results

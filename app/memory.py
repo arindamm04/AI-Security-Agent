@@ -57,6 +57,18 @@ async def db_migrate(config: Config) -> None:
         await conn.execute("CREATE INDEX IF NOT EXISTS sources_report_idx ON sources (report_id)")
         # Phase 2: evaluation scores shown in the UI
         await conn.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS scores JSONB")
+        # Phase 3: every blocked request, for spotting attack patterns
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS security_events (
+                id         BIGSERIAL PRIMARY KEY,
+                kind       TEXT NOT NULL,
+                detail     TEXT,
+                ip         TEXT,
+                user_id    TEXT,
+                payload    TEXT,
+                created_at TIMESTAMP NOT NULL DEFAULT NOW()
+            )
+        """)
         await conn.execute("CREATE INDEX IF NOT EXISTS reports_created_idx ON reports (created_at DESC)")
 
 

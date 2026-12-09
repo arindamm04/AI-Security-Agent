@@ -19,6 +19,7 @@ from langsmith import traceable
 from app.config import Config
 from app.retry import with_retry
 from app.search import gather_evidence, format_sources
+from app.security import wrap_untrusted, UNTRUSTED_NOTE
 
 logger = logging.getLogger(__name__)
 
@@ -123,10 +124,11 @@ class SummarizeAgent:
 
     @traceable(run_type="tool", name="agent:summarize")
     async def run(self, topic: str, evidence: list[dict]) -> str:
-        blocks = "\n\n".join(f"[{e['source_id']}] {e['text']}" for e in evidence)
+        # Phase 3: page text is wrapped as untrusted data so hidden instructions are not obeyed
+        blocks = "\n\n".join(wrap_untrusted(e["source_id"], e["text"]) for e in evidence)
         return await _tz_call(
             self.config, "research_summarize",
-            f"Topic: {topic}\n\nEvidence excerpts, each tagged with its source number:\n{blocks}\n\n"
+            f"{UNTRUSTED_NOTE}\n\nTopic: {topic}\n\nEvidence excerpts (the id attribute is the source number):\n{blocks}\n\n"
             f"Write concise bullet-point notes of the important facts. End every bullet with the "
             f"source number(s) it came from, like [2] or [1][3]. Only use facts present in the excerpts.",
         )

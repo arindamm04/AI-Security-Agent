@@ -87,6 +87,12 @@ class Config:
         self.rate_limit_requests: int = int(data.get("RATE_LIMIT_REQUESTS", 10))
         self.rate_limit_window: int = int(data.get("RATE_LIMIT_WINDOW", 60))
 
+        # Security (Phase 3)
+        self.allowed_origins: list[str] = [o.strip() for o in data.get(
+            "ALLOWED_ORIGINS", "http://localhost:5173").split(",") if o.strip()]
+        self.trusted_proxies: int = int(data.get("TRUSTED_PROXIES", 1))
+        self.injection_model: str = data.get("INJECTION_MODEL", "")  # e.g. protectai/deberta-v3-base-prompt-injection-v2
+
         # DB connection pool
         self.db_pool_min: int = int(data.get("DB_POOL_MIN", 2))
         self.db_pool_max: int = int(data.get("DB_POOL_MAX", 10))

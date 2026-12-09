@@ -260,9 +260,16 @@
         box.innerHTML = '<p style="color:#8b949e;font-size:0.85rem">No messages yet.</p>';
         return;
       }
-      box.innerHTML = data.messages.map(m =>
-        `<div class="msg msg-${m.role}"><strong style="text-transform:capitalize">${m.role}</strong>: ${m.content}</div>`
-      ).join('');
+      // Phase 3: build DOM nodes with textContent so stored text can never run as HTML (XSS fix)
+      box.replaceChildren(...data.messages.map(m => {
+        const div = document.createElement('div');
+        div.className = `msg msg-${m.role === 'user' ? 'user' : 'assistant'}`;
+        const who = document.createElement('strong');
+        who.style.textTransform = 'capitalize';
+        who.textContent = m.role;
+        div.append(who, `: ${m.content}`);
+        return div;
+      }));
     }
 
     function newSession() {
