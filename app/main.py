@@ -1,11 +1,8 @@
 import asyncio
-import base64
 import json
 import uuid
 import logging
-import traceback
 from contextlib import asynccontextmanager
-from datetime import datetime
 from fastapi import FastAPI, HTTPException, Request, Depends
 from fastapi.responses import Response, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,17 +19,18 @@ from app.config import Config
 from app.pool import init_pool, close_pool, get_pool
 from app.auth import (User, Credentials, get_current_user, require_admin, create_user, authenticate,
                       create_token, decode_token, delete_user, check_quota)
-from app.cache import cache_get, cache_set
-from app.guardrails import validate_input, validate_output
-from app.memory import (session_add, session_get, ltm_search, ltm_search_related, ltm_store, ltm_diff, db_migrate,
-                        save_scores, list_reports, get_report, get_previous_report, delete_report)
-from app.progress import emit, sse_events
-from app.security import (client_ip, detect_prompt_injection, redact_pii, SecurityHeadersMiddleware,
-                          log_security_event)
-from app.queue import push_job, get_result, set_result, ensure_group, consume_jobs, ack_job, job_owner
-from app.agents import build_graph, new_state
-from app.output import generate_pdf, generate_json_report
-from app.eval import evaluate_report, run_batch_evaluation, fetch_recent_topics
+from app.cache import cache_migrate
+from app.costs import job_cost
+from app.worker import start as start_worker
+from app.guardrails import validate_input
+from app.memory import (session_add, session_get, db_migrate, list_reports, get_report, get_previous_report,
+                        delete_report)
+from app.progress import sse_events
+from app.security import client_ip, detect_prompt_injection, SecurityHeadersMiddleware, log_security_event
+from app.queue import push_job, get_result, job_owner
+from app.agents import build_graph
+from app.output import generate_pdf
+from app.eval import run_batch_evaluation, fetch_recent_topics
 
 config = Config()
 redis_client: aioredis.Redis = None
@@ -71,95 +69,6 @@ async def _own_job(job_id: str, user: User) -> None:
         raise HTTPException(status_code=404, detail="Job not found")
 
 
-# ─── Background worker ────────────────────────────────────────────────────────
-
-async def _worker_loop():
-    await ensure_group(redis_client, config)
-    while True:
-        try:
-            jobs = await consume_jobs(redis_client, config)
-            for job in jobs:
-                asyncio.create_task(_process_job(job["data"], job["msg_id"]))
-        except Exception:
-            await asyncio.sleep(1)
-
-
-async def _process_job(data: dict, msg_id: str):
-    job_id = data["job_id"]
-    topic = data["topic"]
-    session_key = data["session_id"]
-    user_id = data.get("user_id") or None
-    output_format = data.get("output_format", "text")
-    source_urls = json.loads(data.get("source_urls", "[]"))
-    log = logging.getLogger(f"job.{job_id[:8]}")
-    try:
-        log.info(f"Starting job for topic: {topic}")
-        session_history = await session_get(redis_client, session_key)
-        sources: list[dict] = []
-
-        cached = None if source_urls else await cache_get(redis_client, config, topic)
-        if cached:
-            await emit(redis_client, job_id, "cache", "done", "answered from semantic cache")
-            report_text = cached
-            await ltm_store(config, topic, report_text, job_id, user_id=user_id)
-        elif not source_urls and (ltm_hit := await ltm_search(config, topic)):
-            await emit(redis_client, job_id, "cache", "done", "answered from long-term memory")
-            report_text = ltm_hit["report"]
-            await ltm_store(config, topic, report_text, job_id, user_id=user_id)
-        else:
-            log.info("Running multi-agent pipeline")
-            ltm_context = await ltm_search_related(config, topic) or ""
-            state = new_state(topic, session_id=session_key, job_id=job_id, session_history=session_history,
-                              ltm_context=ltm_context, source_urls=source_urls)
-            final_state = await graph.ainvoke(state)
-            # Phase 3: remove personal data before anything is saved or shown
-            report_text, n_pii = redact_pii(final_state["report"])
-            if n_pii:
-                log.info(f"Redacted {n_pii} PII item(s) from report")
-            ok, reason = await validate_output(config, report_text)
-            if not ok:
-                await log_security_event("output_blocked", reason, user_id=user_id, payload=topic)
-                await set_result(redis_client, config, job_id, {"status": "blocked", "error": reason})
-                await emit(redis_client, job_id, "blocked", "done", reason)
-                return
-            await cache_set(redis_client, config, topic, report_text)
-            sources = final_state.get("sources", [])
-            await ltm_store(config, topic, report_text, job_id, sources, user_id=user_id)
-
-        await session_add(redis_client, config, session_key, "assistant", report_text[:config.session_content_truncate])
-        result: dict = {"status": "done", "report_id": job_id, "topic": topic, "report": report_text,
-                        "diff": await ltm_diff(config, topic), "sources": sources}
-        asyncio.create_task(_evaluate_and_store(job_id, topic, report_text))
-
-        if output_format == "pdf":
-            result["pdf_base64"] = base64.b64encode(generate_pdf(topic, report_text)).decode()
-        elif output_format == "json":
-            result["structured"] = generate_json_report(topic, report_text, job_id, datetime.utcnow())
-
-        await set_result(redis_client, config, job_id, result)
-        await emit(redis_client, job_id, "done", "done")
-        log.info("Job completed successfully")
-    except Exception as e:
-        log.error(f"Job failed: {traceback.format_exc()}")
-        await set_result(redis_client, config, job_id, {"status": "error", "error": str(e)})
-        await emit(redis_client, job_id, "error", "done", str(e))
-    finally:
-        await ack_job(redis_client, config, msg_id)
-
-
-async def _evaluate_and_store(job_id: str, topic: str, report: str) -> None:
-    try:
-        scores = await evaluate_report(config, job_id, topic, report)
-        await save_scores(job_id, scores)
-        await redis_client.setex(f"scores:{job_id}", config.result_ttl, json.dumps(scores))
-    except Exception as e:
-        logger.warning(f"Evaluation failed for {job_id}: {e}")
-
-
-async def _emit_progress(job_id: str, stage: str, status: str, detail: str = "") -> None:
-    await emit(redis_client, job_id, stage, status, detail)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global redis_client, graph
@@ -168,11 +77,14 @@ async def lifespan(app: FastAPI):
     redis_client = await aioredis.from_url(config.redis_url, decode_responses=True, socket_timeout=30)
     await init_pool(config)
     await db_migrate(config)
-    graph = build_graph(config, emit=_emit_progress)
+    await cache_migrate()
+    graph = build_graph(config)  # used by admin batch evaluation only; jobs run in the worker
     app.state.config = config
-    worker = asyncio.create_task(_worker_loop())
+    # Phase 6: in production the worker is its own container. RUN_WORKER=true runs it in-process (dev).
+    worker = await start_worker(config, redis_client) if config.run_worker else None
     yield
-    worker.cancel()
+    if worker:
+        worker.cancel()
     await redis_client.aclose()
     await close_pool()
 
@@ -302,6 +214,21 @@ async def download_pdf(job_id: str, user: User = Depends(get_current_user)):
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename={job_id}.pdf"},
     )
+
+
+@app.post("/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str, user: User = Depends(get_current_user)):
+    """Phase 6: the worker checks this flag every 2 seconds and stops the job."""
+    await _own_job(job_id, user)
+    await redis_client.setex(f"cancel:{job_id}", 3600, "1")
+    return {"cancelling": True}
+
+
+@app.get("/result/{job_id}/cost")
+async def job_cost_endpoint(job_id: str, user: User = Depends(get_current_user)):
+    """Phase 6: tokens used per agent step and the estimated price of this report."""
+    await _own_job(job_id, user)
+    return await job_cost(redis_client, job_id, config.usd_per_m_input, config.usd_per_m_output)
 
 
 @app.get("/session/{session_id}")

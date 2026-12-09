@@ -18,6 +18,7 @@ from langgraph.graph import StateGraph, END, START
 from langsmith import traceable
 from app.config import Config
 from app.retry import with_retry
+from app.costs import record_usage
 from app.search import gather_evidence, format_sources
 from app.security import wrap_untrusted, UNTRUSTED_NOTE
 
@@ -69,7 +70,9 @@ async def _tz_call_once(config: Config, function_name: str, message: str) -> str
             json={"function_name": function_name, "input": {"messages": [{"role": "user", "content": message}]}},
         )
         response.raise_for_status()
-        return response.json()["content"][0]["text"]
+        body = response.json()
+    await record_usage(function_name, body.get("usage", {}))  # Phase 6: cost tracking
+    return body["content"][0]["text"]
 
 
 def parse_json(text: str, default):

@@ -19,6 +19,10 @@ export function ProgressTimeline({ events }: { events: ProgressEvent[] }) {
     return { state: last.status === "done" ? "done" : "running", detail: last.detail };
   };
 
+  const stopped = events.find((e) => e.stage === "cancelled" || e.stage === "error");
+  if (stopped) {
+    return <p className="text-sm text-rose-400">{stopped.stage === "cancelled" ? "Cancelled." : `Failed: ${stopped.detail}`}</p>;
+  }
   if (fromCache) {
     return <p className="text-sm text-emerald-400">⚡ {fromCache.detail}</p>;
   }

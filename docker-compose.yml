@@ -32,10 +32,26 @@ services:
       DATABASE_URL: postgresql://dbadmin:localpassword@postgres:5432/researchdb
       TENSORZERO_URL: http://tensorzero:3000
       ALLOWED_INTERNAL_HOSTS: pyrit         # let the SSRF guard fetch the red-team test pages
+      RUN_WORKER: "false"                   # Phase 6: jobs run in the separate worker service
     ports: ["8000:8000"]
     depends_on:
       redis: { condition: service_started }
       postgres: { condition: service_healthy }
+      tensorzero: { condition: service_started }
+
+  worker:                                   # Phase 6: runs the agents; scale with --scale worker=3
+    build: { context: ., dockerfile: app/Dockerfile }
+    command: ["python", "-m", "app.worker"]
+    env_file: .env
+    environment:
+      ENV: local
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgresql://dbadmin:localpassword@postgres:5432/researchdb
+      TENSORZERO_URL: http://tensorzero:3000
+      ALLOWED_INTERNAL_HOSTS: pyrit
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
       tensorzero: { condition: service_started }
 
   pyrit:                                    # Phase 5: red team, http://localhost:8001 (local only)

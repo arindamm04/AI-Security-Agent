@@ -37,11 +37,11 @@ async def db_migrate(config: Config) -> None:
                 created_at TIMESTAMP NOT NULL DEFAULT NOW()
             )
         """)
-        await conn.execute(f"""
-            CREATE INDEX IF NOT EXISTS reports_embedding_idx
-            ON reports USING ivfflat (embedding vector_cosine_ops)
-            WITH (lists = {config.ivfflat_lists})
-        """)
+        # Phase 6: HNSW instead of IVFFlat - accurate even on a small table, no "lists" tuning needed
+        await conn.execute("DROP INDEX IF EXISTS reports_embedding_idx")
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS reports_embedding_hnsw ON reports USING hnsw (embedding vector_cosine_ops)"
+        )
         await conn.execute("CREATE INDEX IF NOT EXISTS reports_topic_idx ON reports (topic)")
         # Phase 1: the web pages each report cites
         await conn.execute("""
@@ -110,7 +110,7 @@ async def ltm_search(config: Config, topic: str) -> dict | None:
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             """
-            SELECT id, topic, report, created_at,
+            SELECT id, topic, report, created_at, user_id,
                    1 - (embedding <=> $1::vector) AS similarity
             FROM reports
             WHERE created_at > NOW() - ($2 || ' days')::INTERVAL

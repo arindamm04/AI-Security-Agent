@@ -1,36 +1,62 @@
-import json
+"""
+Phase 6: semantic cache on pgvector.
 
-import numpy as np
-import redis.asyncio as aioredis
-from sentence_transformers import SentenceTransformer
-
+Before: every lookup fetched EVERY cached embedding from Redis and compared them one by one in
+Python, so lookups got slower with every report. Now Postgres does the search with an HNSW index,
+which finds the nearest embedding in roughly logarithmic time however large the cache grows.
+"""
+import asyncio
+from datetime import datetime, timedelta
 from app.config import Config
-
-_model = SentenceTransformer("all-MiniLM-L6-v2")
-_CACHE_PREFIX = "semantic:"
-_EMB_PREFIX = "emb:"
+from app.memory import _model
+from app.pool import get_pool
 
 
-def _cosine_similarity(a: list, b: list) -> float:
-    va, vb = np.array(a), np.array(b)
-    return float(np.dot(va, vb) / (np.linalg.norm(va) * np.linalg.norm(vb)))
+async def cache_migrate() -> None:
+    async with get_pool().acquire() as conn:
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS semantic_cache (
+                id         BIGSERIAL PRIMARY KEY,
+                query      TEXT NOT NULL,
+                report_id  TEXT NOT NULL,
+                embedding  vector(384) NOT NULL,
+                expires_at TIMESTAMP NOT NULL
+            )
+        """)
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS semantic_cache_hnsw ON semantic_cache "
+            "USING hnsw (embedding vector_cosine_ops)"
+        )
 
 
-def _embed(text: str) -> list:
-    return _model.encode(text).tolist()
+async def _embed(text: str) -> str:
+    vector = await asyncio.to_thread(lambda: _model.encode(text).tolist())
+    return str(vector)
 
 
-async def cache_get(redis: aioredis.Redis, config: Config, query: str) -> str | None:
-    query_emb = _embed(query)
-    async for key in redis.scan_iter(f"{_EMB_PREFIX}*"):
-        stored_emb = json.loads(await redis.get(key))
-        if _cosine_similarity(query_emb, stored_emb) >= config.cache_similarity_threshold:
-            cache_key = key.replace(_EMB_PREFIX, _CACHE_PREFIX)
-            return await redis.get(cache_key)
+async def cache_get(config: Config, query: str) -> dict | None:
+    """Return {"report_id", "report", "user_id"} of the closest fresh cached report, or None."""
+    emb = await _embed(query)
+    async with get_pool().acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT c.report_id, r.report, r.user_id, 1 - (c.embedding <=> $1::vector) AS similarity
+            FROM semantic_cache c JOIN reports r ON r.id = c.report_id
+            WHERE c.expires_at > NOW()
+            ORDER BY c.embedding <=> $1::vector     -- ORDER BY distance is what lets the index work
+            LIMIT 1
+            """,
+            emb,
+        )
+    if row and row["similarity"] >= config.cache_similarity_threshold:
+        return dict(row)
     return None
 
 
-async def cache_set(redis: aioredis.Redis, config: Config, query: str, result: str) -> None:
-    key_suffix = abs(hash(query))
-    await redis.setex(f"{_CACHE_PREFIX}{key_suffix}", config.cache_ttl, result)
-    await redis.setex(f"{_EMB_PREFIX}{key_suffix}", config.cache_ttl, json.dumps(_embed(query)))
+async def cache_set(config: Config, query: str, report_id: str) -> None:
+    async with get_pool().acquire() as conn:
+        await conn.execute(
+            "INSERT INTO semantic_cache (query, report_id, embedding, expires_at) VALUES ($1, $2, $3::vector, $4)",
+            query, report_id, await _embed(query), datetime.utcnow() + timedelta(seconds=config.cache_ttl),
+        )
+        await conn.execute("DELETE FROM semantic_cache WHERE expires_at < NOW()")  # keep the table small

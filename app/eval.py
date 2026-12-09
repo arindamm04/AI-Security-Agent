@@ -7,6 +7,7 @@ from langsmith import Client, traceable
 
 from app.config import Config
 from app.retry import with_retry
+from app.costs import record_usage
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,9 @@ async def _judge_once(config: Config, prompt: str) -> str:
             },
         )
         r.raise_for_status()
-        return r.json()["content"][0]["text"]
+        body = r.json()
+    await record_usage("judge", body.get("usage", {}))  # Phase 6: cost tracking
+    return body["content"][0]["text"]
 
 
 @traceable(run_type="chain", name="eval:relevance")

@@ -104,6 +104,15 @@ class Config:
         # Phase 5: hosts the SSRF guard may still fetch (only for local red-team testing)
         self.allowed_internal_hosts: list[str] = [h.strip() for h in data.get("ALLOWED_INTERNAL_HOSTS", "").split(",") if h.strip()]
 
+        # Phase 6: worker, reliability and cost
+        self.run_worker: bool = data.get("RUN_WORKER", "true").lower() == "true"
+        self.worker_concurrency: int = int(data.get("WORKER_CONCURRENCY", 4))
+        self.job_timeout_s: int = int(data.get("JOB_TIMEOUT_S", 300))
+        self.claim_idle_ms: int = int(data.get("CLAIM_IDLE_MS", 600000))   # 10 min without an ACK = stuck
+        self.max_deliveries: int = int(data.get("MAX_DELIVERIES", 3))
+        self.usd_per_m_input: float = float(data.get("USD_PER_M_INPUT", 2.50))   # check your provider's price list
+        self.usd_per_m_output: float = float(data.get("USD_PER_M_OUTPUT", 10.00))
+
         # DB connection pool
         self.db_pool_min: int = int(data.get("DB_POOL_MIN", 2))
         self.db_pool_max: int = int(data.get("DB_POOL_MAX", 10))

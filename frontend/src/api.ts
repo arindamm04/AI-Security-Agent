@@ -52,6 +52,9 @@ export const api = {
     request<AuthResponse>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   me: () => request<User>("/auth/me"),
   deleteAccount: () => request<{ deleted: boolean }>("/auth/me", { method: "DELETE" }),
+  cancel: (jobId: string) => request<{ cancelling: boolean }>(`/jobs/${jobId}/cancel`, { method: "POST" }),
+  cost: (jobId: string) =>
+    request<{ input_tokens: number; output_tokens: number; usd: number }>(`/result/${jobId}/cost`),
   deleteReport: (id: string) => request<{ deleted: boolean }>(`/reports/${id}`, { method: "DELETE" }),
   startResearch: (topic: string, sessionId: string) =>
     request<{ job_id: string; session_id: string }>("/research", {

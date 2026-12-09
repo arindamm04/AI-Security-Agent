@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { downloadPdf } from "../api";
+import { api, downloadPdf } from "../api";
 import { useResearchJob } from "../hooks/useResearchJob";
 import { ProgressTimeline } from "../components/ProgressTimeline";
 import { ReportView } from "../components/ReportView";
@@ -9,6 +9,13 @@ import { ScoreGauges } from "../components/ScoreGauges";
 export function ResearchPage() {
   const [topic, setTopic] = useState("");
   const { jobId, events, result, scores, error, running, start } = useResearchJob();
+  const [cost, setCost] = useState<{ usd: number; input_tokens: number; output_tokens: number } | null>(null);
+
+  // Phase 6: show what this report cost once it is finished
+  useEffect(() => {
+    setCost(null);
+    if (result?.status === "done" && jobId) api.cost(jobId).then(setCost).catch(() => {});
+  }, [result, jobId]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -34,6 +41,11 @@ export function ResearchPage() {
       </form>
 
       {events.length > 0 && <ProgressTimeline events={events} />}
+      {running && jobId && (
+        <button className="text-sm text-slate-400 hover:text-rose-400" onClick={() => api.cancel(jobId)}>
+          Cancel this job
+        </button>
+      )}
       {error && <p className="rounded-lg bg-rose-950 p-3 text-rose-300">{error}</p>}
       {result && (result.status === "error" || result.status === "blocked") && (
         <p className="rounded-lg bg-rose-950 p-3 text-rose-300">
@@ -49,6 +61,11 @@ export function ResearchPage() {
                     onClick={() => downloadPdf(jobId)}>Download PDF</button>
             <Link className="rounded border border-slate-700 px-3 py-1 text-sm hover:bg-slate-800"
                   to={`/reports/${result.report_id}`}>Compare with previous</Link>
+            {cost && (
+              <span className="self-center text-xs text-slate-500">
+                {cost.input_tokens + cost.output_tokens} tokens · ~${cost.usd.toFixed(3)}
+              </span>
+            )}
           </div>
           <ReportView report={result.report} sources={result.sources} />
         </div>
