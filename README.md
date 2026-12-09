@@ -4,6 +4,17 @@ Give it a topic → it researches, writes a full report, safety-checks it, cache
 
 ---
 
+## Run locally in 5 minutes (Phase 0)
+
+```bash
+cp .env.example .env        # add your free GROQ_API_KEY (groq.com, not xAI's Grok)
+docker compose up --build   # starts Redis, Postgres+pgvector, TensorZero and the app
+```
+Open http://localhost:8000 (API docs at http://localhost:8000/docs). No AWS account is needed:
+`ENV=local` reads settings from `.env`, and `GUARDRAIL_MODE=local` uses a simple keyword guardrail.
+
+---
+
 ## What It Uses
 
 | Component | What It Does |

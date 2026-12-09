@@ -1,14 +1,15 @@
 [gateway]
 bind_address = "0.0.0.0:3000"
 
+# Free stack: Groq only (groq.com, NOT xAI's Grok). Needs GROQ_API_KEY in .env.
 [models.research_model]
-routing = ["openai_gpt4o", "groq_fallback"]
+routing = ["groq_main", "groq_small"]   # big model first; small one if it fails or rate-limits
 
-[models.research_model.providers.openai_gpt4o]
-type = "openai"
-model_name = "gpt-4o"
+[models.research_model.providers.groq_main]
+type = "groq"
+model_name = "llama-3.3-70b-versatile"
 
-[models.research_model.providers.groq_fallback]
+[models.research_model.providers.groq_small]
 type = "groq"
 model_name = "llama-3.1-8b-instant"
 

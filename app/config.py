@@ -8,6 +8,10 @@ import boto3
 
 @lru_cache(maxsize=1)
 def _load_secret() -> dict:
+    # Phase 0: ENV=local reads every setting from environment variables (.env via docker-compose),
+    # so the app runs on a laptop with no AWS account. Production keeps using Secrets Manager.
+    if os.environ.get("ENV", "production") == "local":
+        return dict(os.environ)
     region = os.environ.get("AWS_REGION", "us-east-1")
     client = boto3.client("secretsmanager", region_name=region)
     response = client.get_secret_value(SecretId="research-agent/config")
@@ -21,9 +25,10 @@ class Config:
         # AWS
         self.aws_region: str = data.get("AWS_REGION", "us-east-1")
 
-        # Bedrock Guardrails
-        self.bedrock_guardrail_id: str = data["BEDROCK_GUARDRAIL_ID"]
-        self.bedrock_guardrail_version: str = data["BEDROCK_GUARDRAIL_VERSION"]
+        # Guardrails: "bedrock" (AWS) or "local" (keyword check, Phase 0)
+        self.guardrail_mode: str = data.get("GUARDRAIL_MODE", "bedrock")
+        self.bedrock_guardrail_id: str = data.get("BEDROCK_GUARDRAIL_ID", "")
+        self.bedrock_guardrail_version: str = data.get("BEDROCK_GUARDRAIL_VERSION", "")
 
         # Storage
         self.redis_url: str = data["REDIS_URL"]
