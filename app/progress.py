@@ -8,6 +8,7 @@ late still sees every step that already happened.
 """
 import json
 import time
+
 import redis.asyncio as aioredis
 
 PROGRESS_TTL = 3600

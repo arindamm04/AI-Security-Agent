@@ -10,6 +10,7 @@ Tip: most topics repeat, so you also measure how much the semantic cache saves.
 """
 import random
 import uuid
+
 from locust import HttpUser, between, task
 
 TOPICS = ["AI chip market 2026", "solid state batteries", "India EV adoption", "quantum computing startups",

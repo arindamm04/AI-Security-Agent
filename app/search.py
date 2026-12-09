@@ -8,11 +8,13 @@ Result: a numbered source list + evidence chunks the Writer can cite as [1], [2]
 """
 import asyncio
 import logging
+
 import httpx
 import numpy as np
+
 from app.config import Config
 from app.memory import _model  # reuse the one embedding model already loaded in memory
-from app.security import sanitize_web_text, is_public_url
+from app.security import is_public_url, sanitize_web_text
 
 logger = logging.getLogger(__name__)
 TAVILY_URL = "https://api.tavily.com/search"

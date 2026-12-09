@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import unicodedata
+
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -164,7 +165,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 # ─── Security event log ───────────────────────────────────────────────────────
 
 async def log_security_event(kind: str, detail: str, ip: str = "", user_id: str | None = None, payload: str = "") -> None:
+    from app.observability import SECURITY_BLOCKS
     from app.pool import get_pool
+    SECURITY_BLOCKS.labels(kind).inc()
     try:
         async with get_pool().acquire() as conn:
             await conn.execute(

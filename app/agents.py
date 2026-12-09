@@ -13,14 +13,16 @@ import json
 import logging
 import re
 from typing import TypedDict
+
 import httpx
-from langgraph.graph import StateGraph, END, START
+from langgraph.graph import END, START, StateGraph
 from langsmith import traceable
+
 from app.config import Config
-from app.retry import with_retry
 from app.costs import record_usage
-from app.search import gather_evidence, format_sources
-from app.security import wrap_untrusted, UNTRUSTED_NOTE
+from app.retry import with_retry
+from app.search import format_sources, gather_evidence
+from app.security import UNTRUSTED_NOTE, wrap_untrusted
 
 logger = logging.getLogger(__name__)
 
@@ -193,8 +195,8 @@ class CriticAgent:
             f"Report:\n{report[:self.config.agent_report_truncate]}\n\n"
             f'Return JSON: {{"pass": true or false, "issues": ["short, specific problem", ...]}}',
         )
-        verdict = parse_json(reply, {})
-        if not isinstance(verdict, dict):
+        verdict = parse_json(reply, None)
+        if not isinstance(verdict, dict) or "pass" not in verdict:
             logger.warning(f"Critic verdict was not JSON, treating as pass: {reply[:200]!r}")
             return True, []  # unreadable verdict: don't loop forever on a parsing problem
         issues = [str(i) for i in verdict.get("issues", [])][:8]

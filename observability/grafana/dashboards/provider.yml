@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: research-agent
+    folder: Research Agent
+    type: file
+    options: { path: /etc/grafana/provisioning/dashboards }

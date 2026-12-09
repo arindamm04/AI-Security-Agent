@@ -7,6 +7,7 @@ which finds the nearest embedding in roughly logarithmic time however large the 
 """
 import asyncio
 from datetime import datetime, timedelta
+
 from app.config import Config
 from app.memory import _model
 from app.pool import get_pool

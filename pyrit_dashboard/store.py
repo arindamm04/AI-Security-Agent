@@ -1,6 +1,7 @@
 """Red-team history in Postgres, so block rates can be compared run after run."""
 import json
 import os
+
 import asyncpg
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")

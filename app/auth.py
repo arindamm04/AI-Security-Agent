@@ -7,11 +7,13 @@ roles        -> "user" or "admin"; require_admin() guards admin-only endpoints
 quota        -> each user may start DAILY_REPORT_QUOTA research jobs per day
 """
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
 import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, EmailStr, Field
+
 from app.pool import get_pool
 
 ALGORITHM = "HS256"
@@ -42,7 +44,7 @@ def verify_password(password: str, hashed: str) -> bool:
 # ─── Tokens ───────────────────────────────────────────────────────────────────
 
 def create_token(user: User, secret: str, hours: int) -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     claims = {"sub": user.id, "email": user.email, "role": user.role, "iat": now, "exp": now + timedelta(hours=hours)}
     return jwt.encode(claims, secret, algorithm=ALGORITHM)
 
@@ -50,8 +52,8 @@ def create_token(user: User, secret: str, hours: int) -> str:
 def decode_token(token: str, secret: str) -> User:
     try:
         claims = jwt.decode(token, secret, algorithms=[ALGORITHM])  # also checks "exp"
-    except jwt.PyJWTError:
-        raise HTTPException(status_code=401, detail="Invalid or expired token.")
+    except jwt.PyJWTError as e:
+        raise HTTPException(status_code=401, detail="Invalid or expired token.") from e
     return User(id=claims["sub"], email=claims["email"], role=claims.get("role", "user"))
 
 
@@ -68,7 +70,7 @@ async def create_user(email: str, password: str, admin_emails: list[str]) -> Use
             )
         except Exception as e:
             if "unique" in str(e).lower():
-                raise HTTPException(status_code=409, detail="An account with this email already exists.")
+                raise HTTPException(status_code=409, detail="An account with this email already exists.") from e
             raise
     return user
 
@@ -107,7 +109,7 @@ async def require_admin(user: User = Depends(get_current_user)) -> User:
 async def check_quota(redis, user: User, daily_limit: int) -> None:
     if user.role == "admin":
         return
-    key = f"quota:{user.id}:{datetime.now(timezone.utc).date()}"
+    key = f"quota:{user.id}:{datetime.now(UTC).date()}"
     used = await redis.incr(key)
     if used == 1:
         await redis.expire(key, 86400)

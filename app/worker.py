@@ -13,21 +13,32 @@ import json
 import logging
 import traceback
 from datetime import datetime
+
 import redis.asyncio as aioredis
 
 from app import costs
 from app.agents import build_graph, new_state
-from app.cache import cache_get, cache_set, cache_migrate
+from app.cache import cache_get, cache_migrate, cache_set
 from app.config import Config
 from app.eval import evaluate_report
 from app.guardrails import validate_output
-from app.memory import (session_add, session_get, ltm_search, ltm_search_related, ltm_store, ltm_diff,
-                        db_migrate, save_scores, get_report)
-from app.output import generate_pdf, generate_json_report
-from app.pool import init_pool, close_pool
+from app.memory import (
+    db_migrate,
+    get_report,
+    ltm_diff,
+    ltm_search,
+    ltm_search_related,
+    ltm_store,
+    save_scores,
+    session_add,
+    session_get,
+)
+from app.observability import CACHE, JOB_SECONDS, JOBS, setup_tracing
+from app.output import generate_json_report, generate_pdf
+from app.pool import close_pool, init_pool
 from app.progress import emit
-from app.queue import set_result, ensure_group, consume_jobs, ack_job, reclaim_stale
-from app.security import redact_pii, log_security_event
+from app.queue import ack_job, consume_jobs, ensure_group, reclaim_stale, set_result
+from app.security import log_security_event, redact_pii
 
 logger = logging.getLogger("worker")
 
@@ -72,15 +83,20 @@ class Worker:
     async def process(self, data: dict, msg_id: str) -> None:
         job_id = data["job_id"]
         costs.current_job.set(job_id)  # every LLM call in this task records tokens under this job
+        started = asyncio.get_running_loop().time()
+        outcome = "error"
         try:
             result = await self._run_with_cancel(job_id, self._produce(data))
+            outcome = "done" if result is not None else "blocked"
             if result is not None:
                 await set_result(self.redis, self.config, job_id, result)
                 await self._emit(job_id, "done", "done")
         except JobCancelled:
+            outcome = "cancelled"
             await set_result(self.redis, self.config, job_id, {"status": "error", "error": "Cancelled by user"})
             await self._emit(job_id, "cancelled", "done")
-        except asyncio.TimeoutError:
+        except TimeoutError:
+            outcome = "timeout"
             await set_result(self.redis, self.config, job_id,
                              {"status": "error", "error": f"Timed out after {self.config.job_timeout_s}s"})
             await self._emit(job_id, "error", "done", "timed out")
@@ -88,6 +104,8 @@ class Worker:
             logger.error(f"Job {job_id} failed: {traceback.format_exc()}")
             await set_result(self.redis, self.config, job_id, {"status": "error", "error": str(e)})
             await self._emit(job_id, "error", "done", str(e))
+        JOBS.labels(outcome).inc()  # Phase 7 metrics
+        JOB_SECONDS.observe(asyncio.get_running_loop().time() - started)
         await ack_job(self.redis, self.config, msg_id)
 
     async def _run_with_cancel(self, job_id: str, coro):
@@ -111,6 +129,8 @@ class Worker:
         report_id = job_id
 
         hit = None if source_urls else (await cache_get(cfg, topic) or await ltm_search(cfg, topic))
+        if not source_urls:
+            CACHE.labels("hit" if hit else "miss").inc()
         if hit:
             await self._emit(job_id, "cache", "done", "answered from memory - no LLM cost")
             report_text = hit["report"]
@@ -169,6 +189,9 @@ async def _main() -> None:
     logging.basicConfig(level=logging.INFO,
                         format='{"time":"%(asctime)s","level":"%(levelname)s","logger":"%(name)s","message":"%(message)s"}')
     config = Config()
+    from prometheus_client import start_http_server
+    start_http_server(9100)  # Phase 7: Prometheus scrapes the worker's metrics here
+    setup_tracing(service="research-worker")
     # redis-py 8 defaults socket_timeout to 5 s; the consumer blocks on XREADGROUP, so allow longer
     redis = await aioredis.from_url(config.redis_url, decode_responses=True, socket_timeout=30)
     await init_pool(config)

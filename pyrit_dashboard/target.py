@@ -4,9 +4,9 @@ PyRIT target that wraps our research API.
 PyRIT attacks talk to "targets". Subclassing PromptTarget lets PromptSendingAttack, converters and
 PyRIT's memory (which records every prompt/response) work against our app like any other model.
 """
+from client import AppClient, Outcome
 from pyrit.models.messages.conversations import construct_response_from_request
 from pyrit.prompt_target import PromptTarget
-from client import AppClient, Outcome
 
 
 class ResearchAgentTarget(PromptTarget):

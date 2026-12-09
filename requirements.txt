@@ -14,3 +14,7 @@ langsmith==0.9.3
 pyjwt==2.10.1
 bcrypt==4.3.0
 email-validator==2.2.0
+prometheus-client==0.22.1
+opentelemetry-sdk==1.46.1
+opentelemetry-exporter-otlp-proto-http==1.46.1
+opentelemetry-instrumentation-fastapi==0.67b1

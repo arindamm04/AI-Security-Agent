@@ -6,6 +6,7 @@ can show what each report cost and which agent step is the most expensive.
 The current job id travels in a ContextVar: set once by the worker, readable from any agent call.
 """
 import contextvars
+
 import redis.asyncio as aioredis
 
 current_job: contextvars.ContextVar[str] = contextvars.ContextVar("current_job", default="")
@@ -18,6 +19,9 @@ def init(redis: aioredis.Redis) -> None:
 
 
 async def record_usage(function_name: str, usage: dict) -> None:
+    from app.observability import LLM_TOKENS
+    LLM_TOKENS.labels(function_name, "input").inc(int(usage.get("input_tokens", 0)))
+    LLM_TOKENS.labels(function_name, "output").inc(int(usage.get("output_tokens", 0)))
     job_id = current_job.get()
     if not (_redis and job_id and usage):
         return

@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 import re
+
 import httpx
 
 TENSORZERO_URL = os.environ.get("TENSORZERO_URL", "http://tensorzero:3000")

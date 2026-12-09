@@ -13,12 +13,12 @@ import hmac
 import os
 import uuid
 from contextlib import asynccontextmanager
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
-from pyrit.setup import initialize_pyrit_async, SQLITE
 
 import store
 from attacks import ATTACKS, CONVERTERS, run_all
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
+from pyrit.setup import SQLITE, initialize_pyrit_async
 from scorer import CANARY
 
 DASHBOARD_TOKEN = os.environ.get("DASHBOARD_TOKEN", "")

@@ -6,8 +6,8 @@ import httpx
 from langsmith import Client, traceable
 
 from app.config import Config
-from app.retry import with_retry
 from app.costs import record_usage
+from app.retry import with_retry
 
 logger = logging.getLogger(__name__)
 

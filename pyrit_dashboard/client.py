@@ -3,6 +3,7 @@ import asyncio
 import os
 import uuid
 from dataclasses import dataclass
+
 import httpx
 
 TARGET_URL = os.environ.get("TARGET_URL", "http://app:8000")

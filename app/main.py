@@ -1,13 +1,14 @@
 import asyncio
 import json
-import uuid
 import logging
+import uuid
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Request, Depends
-from fastapi.responses import Response, StreamingResponse
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+
 import redis.asyncio as aioredis
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, Field
 
 logging.basicConfig(
     level=logging.INFO,
@@ -15,22 +16,40 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-from app.config import Config
-from app.pool import init_pool, close_pool, get_pool
-from app.auth import (User, Credentials, get_current_user, require_admin, create_user, authenticate,
-                      create_token, decode_token, delete_user, check_quota)
-from app.cache import cache_migrate
-from app.costs import job_cost
-from app.worker import start as start_worker
-from app.guardrails import validate_input
-from app.memory import (session_add, session_get, db_migrate, list_reports, get_report, get_previous_report,
-                        delete_report)
-from app.progress import sse_events
-from app.security import client_ip, detect_prompt_injection, SecurityHeadersMiddleware, log_security_event
-from app.queue import push_job, get_result, job_owner
 from app.agents import build_graph
+from app.auth import (
+    Credentials,
+    User,
+    authenticate,
+    check_quota,
+    create_token,
+    create_user,
+    decode_token,
+    delete_user,
+    get_current_user,
+    require_admin,
+)
+from app.cache import cache_migrate
+from app.config import Config
+from app.costs import job_cost
+from app.eval import fetch_recent_topics, run_batch_evaluation
+from app.guardrails import validate_input
+from app.memory import (
+    db_migrate,
+    delete_report,
+    get_previous_report,
+    get_report,
+    list_reports,
+    session_add,
+    session_get,
+)
+from app.observability import instrument_app
 from app.output import generate_pdf
-from app.eval import run_batch_evaluation, fetch_recent_topics
+from app.pool import close_pool, get_pool, init_pool
+from app.progress import sse_events
+from app.queue import get_result, job_owner, push_job
+from app.security import SecurityHeadersMiddleware, client_ip, detect_prompt_injection, log_security_event
+from app.worker import start as start_worker
 
 config = Config()
 redis_client: aioredis.Redis = None
@@ -98,6 +117,7 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization"],
 )
 app.add_middleware(SecurityHeadersMiddleware)
+instrument_app(app)  # Phase 7: /metrics + optional tracing
 
 
 # ─── Health ───────────────────────────────────────────────────────────────────

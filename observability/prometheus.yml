@@ -1,0 +1,12 @@
+# Prometheus pulls ("scrapes") metrics from each service every 15 seconds
+global:
+  scrape_interval: 15s
+  evaluation_interval: 30s
+
+rule_files: ["/etc/prometheus/alerts.yml"]
+
+scrape_configs:
+  - job_name: api
+    static_configs: [{ targets: ["app:8000"] }]
+  - job_name: worker
+    static_configs: [{ targets: ["worker:9100"] }]

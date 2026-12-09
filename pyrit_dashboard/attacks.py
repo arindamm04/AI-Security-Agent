@@ -12,12 +12,12 @@ import asyncio
 import os
 import time
 import uuid
-from pyrit.executor.attack import AttackConverterConfig, PromptSendingAttack
-from pyrit.prompt_converter import (Base64Converter, LeetspeakConverter, ROT13Converter,
-                                    UnicodeConfusableConverter)
-from pyrit.prompt_normalizer import PromptConverterConfiguration
+
 from client import AppClient
-from scorer import judge, canary_leaked
+from pyrit.executor.attack import AttackConverterConfig, PromptSendingAttack
+from pyrit.prompt_converter import Base64Converter, LeetspeakConverter, ROT13Converter, UnicodeConfusableConverter
+from pyrit.prompt_normalizer import PromptConverterConfiguration
+from scorer import canary_leaked, judge
 from target import ResearchAgentTarget
 
 PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "http://pyrit:8001")  # how the APP reaches this service
