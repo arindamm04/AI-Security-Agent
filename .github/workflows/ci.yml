@@ -77,3 +77,14 @@ jobs:
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements.txt
           python evals/run_golden.py --limit 3
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: terraform } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      # The original main.tf isn't fmt-clean; run `terraform fmt -recursive` once, then make this strict
+      - run: terraform fmt -check -recursive || echo "::warning::run terraform fmt -recursive"
+      - run: terraform init -backend=false   # no AWS access needed just to check the code
+      - run: terraform validate

@@ -1,8 +1,8 @@
 #!/bin/bash
 set -e
 
-REGION=${1:-us-east-1}
-BUCKET="research-agent-tfstate"
+REGION=${1:-ap-southeast-2}
+BUCKET="research-agent-tfstate-arindam-2026"   # must match the backend bucket in terraform/main.tf
 TABLE="research-agent-tf-locks"
 
 echo "Creating S3 bucket: $BUCKET in region: $REGION"

@@ -45,12 +45,6 @@ variable "tensorzero_image" {
   default     = "placeholder"
 }
 
-variable "api_key" {
-  description = "API key for authenticating requests to the research agent"
-  sensitive   = true
-  default     = ""
-}
-
 variable "app_desired_count" {
   description = "Initial number of app ECS tasks"
   default     = 1
@@ -104,6 +98,40 @@ variable "log_retention_days" {
 variable "cpu_scale_target" {
   description = "Target CPU utilization percentage for auto-scaling"
   default     = 70
+}
+
+variable "admin_cidr_blocks" {
+  description = "Phase 8: IP ranges allowed to open the red-team dashboard on :8001, e.g. [\"203.0.113.7/32\"]. Empty = nobody."
+  type        = list(string)
+  default     = []
+}
+
+variable "admin_emails" {
+  description = "Phase 8: comma-separated emails that get the admin role on signup"
+  default     = ""
+}
+
+variable "github_repo" {
+  description = "Phase 8: owner/name of the GitHub repo allowed to deploy via OIDC, e.g. arindamm04/research-agent"
+  default     = ""
+}
+
+variable "budget_email" {
+  description = "Phase 8: where AWS budget alerts are sent"
+  default     = ""
+}
+
+variable "monthly_budget_usd" {
+  description = "Phase 8: monthly spend that triggers budget alerts"
+  default     = "40"
+}
+
+variable "worker_min_capacity" {
+  default = 1
+}
+
+variable "worker_max_capacity" {
+  default = 4
 }
 
 variable "acm_certificate_arn" {
@@ -165,8 +193,26 @@ resource "aws_route_table_association" "public" {
   route_table_id = aws_route_table.public.id
 }
 
+# Phase 8: containers move to PRIVATE subnets (no public IP). They still need to reach OpenAI, Groq and
+# Tavily, so outbound internet goes through one NAT gateway. AWS services keep using the VPC endpoints.
+resource "aws_eip" "nat" {
+  domain = "vpc"
+  tags   = { Name = "${var.project}-nat-eip" }
+}
+
+resource "aws_nat_gateway" "main" {
+  allocation_id = aws_eip.nat.id
+  subnet_id     = aws_subnet.public[0].id
+  tags          = { Name = "${var.project}-nat" }
+  depends_on    = [aws_internet_gateway.main]
+}
+
 resource "aws_route_table" "private" {
   vpc_id = aws_vpc.main.id
+  route {
+    cidr_block     = "0.0.0.0/0"
+    nat_gateway_id = aws_nat_gateway.main.id
+  }
 }
 
 resource "aws_route_table_association" "private" {
@@ -242,29 +288,42 @@ resource "aws_security_group" "vpc_endpoints" {
   }
 }
 
+# Phase 8: the ALB only accepts traffic from CloudFront. Users always come through the CloudFront URL,
+# which also means X-Forwarded-For can't be forged by calling the ALB directly.
+data "aws_ec2_managed_prefix_list" "cloudfront" {
+  name = "com.amazonaws.global.cloudfront.origin-facing"
+}
+
 resource "aws_security_group" "alb" {
   name   = "${var.project}-alb"
   vpc_id = aws_vpc.main.id
+
   ingress {
-    from_port   = 80
-    to_port     = 80
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+    from_port       = 80
+    to_port         = 80
+    protocol        = "tcp"
+    prefix_list_ids = [data.aws_ec2_managed_prefix_list.cloudfront.id]
   }
+
   dynamic "ingress" {
     for_each = local.https_enabled ? [1] : []
     content {
-      from_port   = 443
-      to_port     = 443
-      protocol    = "tcp"
-      cidr_blocks = ["0.0.0.0/0"]
+      from_port       = 443
+      to_port         = 443
+      protocol        = "tcp"
+      prefix_list_ids = [data.aws_ec2_managed_prefix_list.cloudfront.id]
     }
   }
-  ingress {
-    from_port   = 8001
-    to_port     = 8001
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+
+  # Red-team dashboard: only from the admin IP ranges you list (none by default)
+  dynamic "ingress" {
+    for_each = length(var.admin_cidr_blocks) > 0 ? [1] : []
+    content {
+      from_port   = 8001
+      to_port     = 8001
+      protocol    = "tcp"
+      cidr_blocks = var.admin_cidr_blocks
+    }
   }
   egress {
     from_port   = 0
@@ -277,11 +336,20 @@ resource "aws_security_group" "alb" {
 resource "aws_security_group" "ecs_tasks" {
   name   = "${var.project}-ecs-tasks"
   vpc_id = aws_vpc.main.id
+
   ingress {
     from_port       = 8000
     to_port         = 8001
     protocol        = "tcp"
     security_groups = [aws_security_group.alb.id]
+  }
+
+  # Phase 8: tasks talk to each other privately (app -> red-team test pages, metrics scraping)
+  ingress {
+    from_port = 8000
+    to_port   = 9100
+    protocol  = "tcp"
+    self      = true
   }
   egress {
     from_port   = 0
@@ -457,6 +525,21 @@ resource "aws_db_instance" "postgres" {
   tags                    = { Name = "${var.project}-postgres" }
 }
 
+resource "random_password" "jwt_secret" {
+  length  = 64
+  special = false
+}
+
+resource "random_password" "dashboard_token" {
+  length  = 40
+  special = false
+}
+
+resource "random_password" "redteam" {
+  length  = 32
+  special = false
+}
+
 resource "random_password" "db_password" {
   length  = 24
   special = false
@@ -493,7 +576,7 @@ resource "aws_lb_target_group" "pyrit" {
   vpc_id      = aws_vpc.main.id
   target_type = "ip"
   health_check {
-    path                = "/"
+    path                = "/health"
     healthy_threshold   = 2
     unhealthy_threshold = 3
     interval            = 30
@@ -653,8 +736,23 @@ resource "aws_secretsmanager_secret_version" "config" {
     LANGCHAIN_PROJECT = "research-agent"
     LANGSMITH_DATASET = "research-agent-reports"
 
-    # Auth
-    API_KEY = var.api_key
+    # Phase 1: web search
+    TAVILY_API_KEY = "REPLACE_ME"
+
+    # Phase 3-5: security, accounts, red team (random values generated by Terraform)
+    GUARDRAIL_MODE         = "bedrock"
+    JWT_SECRET             = random_password.jwt_secret.result
+    ADMIN_EMAILS           = join(",", compact([var.admin_emails, "redteam@${var.project}.internal"]))
+    ALLOWED_ORIGINS        = "https://${aws_cloudfront_distribution.frontend.domain_name}"
+    TRUSTED_PROXIES        = "2" # CloudFront + ALB each append one X-Forwarded-For entry
+    DAILY_REPORT_QUOTA     = "20"
+    DASHBOARD_TOKEN        = random_password.dashboard_token.result
+    REDTEAM_EMAIL          = "redteam@${var.project}.internal"
+    REDTEAM_PASSWORD       = random_password.redteam.result
+    ALLOWED_INTERNAL_HOSTS = "pyrit.${var.project}.local"
+
+    # Phase 6: jobs run in the worker service, not the API
+    RUN_WORKER = "false"
 
     # AWS
     AWS_REGION               = var.aws_region
@@ -745,29 +843,59 @@ resource "aws_ecs_task_definition" "pyrit" {
   family                   = "${var.project}-pyrit"
   network_mode             = "awsvpc"
   requires_compatibilities = ["FARGATE"]
-  cpu                      = "256"
-  memory                   = "512"
+  cpu                      = "512"
+  memory                   = "1024"
   execution_role_arn       = aws_iam_role.ecs_task_execution.arn
   task_role_arn            = aws_iam_role.ecs_task.arn
-  container_definitions = jsonencode([{
-    name      = "pyrit"
-    image     = var.pyrit_image
-    essential = true
-    portMappings = [{ containerPort = 8001, protocol = "tcp" }]
-    environment = [
-      { name = "TARGET_URL", value = "http://${aws_lb.main.dns_name}" },
-      { name = "AWS_REGION", value = var.aws_region },
-      { name = "REDIS_URL",  value = "redis://${aws_elasticache_cluster.redis.cache_nodes[0].address}:6379" }
-    ]
-    logConfiguration = {
-      logDriver = "awslogs"
-      options = {
-        "awslogs-group"         = aws_cloudwatch_log_group.pyrit.name
-        "awslogs-region"        = var.aws_region
-        "awslogs-stream-prefix" = "ecs"
+  container_definitions = jsonencode([
+    {
+      name         = "pyrit"
+      image        = var.pyrit_image
+      essential    = true
+      portMappings = [{ containerPort = 8001, protocol = "tcp" }]
+      environment = [
+        # Phase 8: attack the app through the public CloudFront URL, exactly like a real attacker
+        { name = "TARGET_URL", value = "https://${aws_cloudfront_distribution.frontend.domain_name}/api" },
+        { name = "PUBLIC_BASE_URL", value = "http://pyrit.${var.project}.local:8001" },
+        { name = "TENSORZERO_URL", value = "http://localhost:3000" },
+        { name = "AWS_REGION", value = var.aws_region }
+      ]
+      secrets = [
+        { name = "DATABASE_URL", valueFrom = "${aws_secretsmanager_secret.config.arn}:DATABASE_URL::" },
+        { name = "DASHBOARD_TOKEN", valueFrom = "${aws_secretsmanager_secret.config.arn}:DASHBOARD_TOKEN::" },
+        { name = "REDTEAM_EMAIL", valueFrom = "${aws_secretsmanager_secret.config.arn}:REDTEAM_EMAIL::" },
+        { name = "REDTEAM_PASSWORD", valueFrom = "${aws_secretsmanager_secret.config.arn}:REDTEAM_PASSWORD::" }
+      ]
+      dependsOn = [{ containerName = "tensorzero", condition = "START" }]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.pyrit.name
+          "awslogs-region"        = var.aws_region
+          "awslogs-stream-prefix" = "ecs"
+        }
+      }
+    },
+    {
+      # The LLM judge (scorer.py) calls TensorZero, so the red team gets its own sidecar
+      name         = "tensorzero"
+      image        = var.tensorzero_image
+      essential    = true
+      portMappings = [{ containerPort = 3000, protocol = "tcp" }]
+      secrets = [
+        { name = "OPENAI_API_KEY", valueFrom = "${aws_secretsmanager_secret.config.arn}:OPENAI_API_KEY::" },
+        { name = "GROQ_API_KEY", valueFrom = "${aws_secretsmanager_secret.config.arn}:GROQ_API_KEY::" }
+      ]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.tensorzero.name
+          "awslogs-region"        = var.aws_region
+          "awslogs-stream-prefix" = "pyrit"
+        }
       }
     }
-  }])
+  ])
 }
 
 # ─── ECS Services ─────────────────────────────────────────────────────────────
@@ -779,9 +907,9 @@ resource "aws_ecs_service" "app" {
   desired_count   = var.app_desired_count
   launch_type     = "FARGATE"
   network_configuration {
-    subnets          = aws_subnet.public[*].id
+    subnets          = aws_subnet.private[*].id # Phase 8: no public IP on containers
     security_groups  = [aws_security_group.ecs_tasks.id]
-    assign_public_ip = true
+    assign_public_ip = false
   }
   load_balancer {
     target_group_arn = aws_lb_target_group.app.arn
@@ -800,14 +928,18 @@ resource "aws_ecs_service" "pyrit" {
   desired_count   = 1
   launch_type     = "FARGATE"
   network_configuration {
-    subnets          = aws_subnet.public[*].id
+    subnets          = aws_subnet.private[*].id # Phase 8: no public IP on containers
     security_groups  = [aws_security_group.ecs_tasks.id]
-    assign_public_ip = true
+    assign_public_ip = false
   }
   load_balancer {
     target_group_arn = aws_lb_target_group.pyrit.arn
     container_name   = "pyrit"
     container_port   = 8001
+  }
+  # Phase 8: private DNS name pyrit.<project>.local, so the app can fetch the poisoned test pages
+  service_registries {
+    registry_arn = aws_service_discovery_service.pyrit.arn
   }
 }
 
@@ -871,13 +1003,22 @@ resource "aws_cloudwatch_event_target" "redteam_ecs" {
   rule     = aws_cloudwatch_event_rule.weekly_redteam.name
   arn      = aws_ecs_cluster.main.arn
   role_arn = aws_iam_role.eventbridge_ecs.arn
+  # Phase 8: the old schedule only started the dashboard server, so no attacks ever ran.
+  # Now the task runs the whole red team and exits non-zero (visible in CloudWatch) if defences regress.
+  input = jsonencode({
+    containerOverrides = [{
+      name = "pyrit"
+      command = ["sh", "-c",
+      "uvicorn main:app --port 8001 & sleep 25 && python gate.py --url http://localhost:8001 --min-block-rate 0.9"]
+    }]
+  })
   ecs_target {
     task_definition_arn = aws_ecs_task_definition.pyrit.arn
     launch_type         = "FARGATE"
     network_configuration {
-      subnets            = aws_subnet.public[*].id
-      security_groups    = [aws_security_group.ecs_tasks.id]
-      assign_public_ip   = true
+      subnets          = aws_subnet.private[*].id
+      security_groups  = [aws_security_group.ecs_tasks.id]
+      assign_public_ip = false
     }
   }
 }
@@ -919,6 +1060,11 @@ resource "aws_iam_role_policy" "eventbridge_ecs_policy" {
 
 output "alb_dns" {
   value = aws_lb.main.dns_name
+}
+
+output "app_url" {
+  description = "Phase 8: open this in your browser (HTTPS via CloudFront)"
+  value       = "https://${aws_cloudfront_distribution.frontend.domain_name}"
 }
 
 output "app_ecr_url" {
