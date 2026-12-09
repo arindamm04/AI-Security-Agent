@@ -139,18 +139,12 @@ async def fetch_recent_topics(limit: int = 10) -> list[str]:
 
 
 async def run_batch_evaluation(config: Config, graph, topics: list[str]) -> list[dict]:
-    from app.agents import ResearchState
+    from app.agents import new_state
     from app.memory import ltm_search_related
     results = []
     for topic in topics:
         ltm_context = await ltm_search_related(config, topic) or ""
-        state = ResearchState(
-            topic=topic, session_id="batch-eval",
-            session_history=[],
-            ltm_context=ltm_context,
-            search_results=[], summaries=[], report="",
-            verified=False, error="", iterations=0,
-        )
+        state = new_state(topic, session_id="batch-eval", ltm_context=ltm_context)
         final = await graph.ainvoke(state)
         scores = await evaluate_report(config, f"batch-{topic[:20]}", topic, final["report"])
         results.append({"topic": topic, "scores": scores})

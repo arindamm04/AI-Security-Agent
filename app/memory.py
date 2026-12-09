@@ -43,10 +43,22 @@ async def db_migrate(config: Config) -> None:
             WITH (lists = {config.ivfflat_lists})
         """)
         await conn.execute("CREATE INDEX IF NOT EXISTS reports_topic_idx ON reports (topic)")
+        # Phase 1: the web pages each report cites
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS sources (
+                id         SERIAL PRIMARY KEY,
+                report_id  TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+                cite_num   INT NOT NULL,
+                url        TEXT NOT NULL,
+                title      TEXT,
+                fetched_at TIMESTAMP NOT NULL DEFAULT NOW()
+            )
+        """)
+        await conn.execute("CREATE INDEX IF NOT EXISTS sources_report_idx ON sources (report_id)")
         await conn.execute("CREATE INDEX IF NOT EXISTS reports_created_idx ON reports (created_at DESC)")
 
 
-async def ltm_store(config: Config, topic: str, report: str, report_id: str) -> None:
+async def ltm_store(config: Config, topic: str, report: str, report_id: str, sources: list[dict] | None = None) -> None:
     embedding = await asyncio.to_thread(lambda: _model.encode(topic).tolist())
     pool = get_pool()
     async with pool.acquire() as conn:
@@ -58,6 +70,11 @@ async def ltm_store(config: Config, topic: str, report: str, report_id: str) -> 
             """,
             report_id, topic, report, str(embedding), datetime.utcnow(),
         )
+        if sources:
+            await conn.executemany(
+                "INSERT INTO sources (report_id, cite_num, url, title) VALUES ($1, $2, $3, $4)",
+                [(report_id, s["id"], s["url"], s["title"]) for s in sources],
+            )
 
 
 async def ltm_search(config: Config, topic: str) -> dict | None:

@@ -1,15 +1,14 @@
 import asyncio
+import uuid
 import logging
 import traceback
-import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
-
-import redis.asyncio as aioredis
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Depends
+from fastapi.responses import Response, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
+import redis.asyncio as aioredis
 
 logging.basicConfig(
     level=logging.INFO,
@@ -17,31 +16,16 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-from app.agents import ResearchState, build_graph
+from app.config import Config
+from app.pool import init_pool, close_pool
 from app.auth import require_api_key
 from app.cache import cache_get, cache_set
-from app.config import Config
-from app.eval import evaluate_report, fetch_recent_topics, run_batch_evaluation
 from app.guardrails import validate_input, validate_output
-from app.memory import (
-    db_migrate,
-    ltm_diff,
-    ltm_search,
-    ltm_search_related,
-    ltm_store,
-    session_add,
-    session_get,
-)
-from app.output import generate_json_report, generate_pdf, get_report_diff
-from app.pool import close_pool, init_pool
-from app.queue import (
-    ack_job,
-    consume_jobs,
-    ensure_group,
-    get_result,
-    push_job,
-    set_result,
-)
+from app.memory import session_add, session_get, ltm_search, ltm_search_related, ltm_store, ltm_diff, db_migrate
+from app.queue import push_job, get_result, set_result, ensure_group, consume_jobs, ack_job
+from app.agents import build_graph, new_state
+from app.output import generate_pdf, generate_json_report, get_report_diff
+from app.eval import evaluate_report, run_batch_evaluation, fetch_recent_topics
 
 config = Config()
 redis_client: aioredis.Redis = None
@@ -81,6 +65,7 @@ async def _process_job(data: dict, msg_id: str):
         # Fetch session history before any branch — agent always receives it
         session_history = await session_get(redis_client, session_id)
 
+        sources: list[dict] = []
         cached = await cache_get(redis_client, config, topic)
         if cached:
             log.info("Cache hit")
@@ -98,17 +83,9 @@ async def _process_job(data: dict, msg_id: str):
                 ltm_context = await ltm_search_related(config, topic) or ""
                 if ltm_context:
                     log.info("Found related LTM context for writer agent")
-                state = ResearchState(
-                    topic=topic,
-                    session_id=session_id,
-                    session_history=session_history,  # agent is now context-aware
-                    ltm_context=ltm_context,           # writer builds on prior research
-                    search_results=[],
-                    summaries=[],
-                    report="",
-                    verified=False,
-                    error="",
-                    iterations=0,
+                state = new_state(
+                    topic, session_id=session_id, job_id=job_id,
+                    session_history=session_history, ltm_context=ltm_context,
                 )
                 final_state = await graph.ainvoke(state)
                 report_text = final_state["report"]
@@ -118,11 +95,12 @@ async def _process_job(data: dict, msg_id: str):
                     await ack_job(redis_client, config, msg_id)
                     return
                 await cache_set(redis_client, config, topic, report_text)
-                await ltm_store(config, topic, report_text, str(uuid.uuid4()))
+                sources = final_state.get("sources", [])
+                await ltm_store(config, topic, report_text, job_id, sources)
 
         await session_add(redis_client, config, session_id, "assistant", report_text[:config.session_content_truncate])
         diff = await ltm_diff(config, topic)
-        result: dict = {"status": "done", "topic": topic, "report": report_text, "diff": diff}
+        result: dict = {"status": "done", "topic": topic, "report": report_text, "diff": diff, "sources": sources}
 
         # Per-query evaluation runs automatically on every job
         asyncio.create_task(evaluate_report(config, job_id, topic, report_text))

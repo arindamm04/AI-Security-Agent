@@ -1,28 +1,55 @@
+"""
+LangGraph multi-agent pipeline.
+
+Phase 1 graph:  plan -> search -> summarize -> write -> verify --(fail, with issues)--> write
+                                                               \--(pass or max tries)--> END
+- Planner   splits the topic into sub-questions
+- Search    runs real web search (Tavily) and keeps the most relevant evidence
+- Summarize turns evidence into cited notes
+- Writer    writes the report with [n] citations; on a retry it also gets the critic's issues
+- Critic    returns JSON {"pass": bool, "issues": [...]}
+"""
+import json
 import logging
+import re
 from typing import TypedDict
-
 import httpx
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import StateGraph, END, START
 from langsmith import traceable
-
 from app.config import Config
 from app.retry import with_retry
+from app.search import gather_evidence, format_sources
 
 logger = logging.getLogger(__name__)
 
 
-class ResearchState(TypedDict):
+class ResearchState(TypedDict, total=False):
     topic: str
     session_id: str
-    session_history: list[dict]  # prior conversation turns passed into agent
-    ltm_context: str             # related previous report passed to writer
-    search_results: list[str]
+    job_id: str
+    session_history: list[dict]  # prior conversation turns
+    ltm_context: str             # related previous report for the writer
+    sub_questions: list[str]
+    sources: list[dict]          # [{"id", "url", "title"}]
+    evidence: list[dict]         # [{"source_id", "text"}]
     summaries: list[str]
     report: str
     verified: bool
-    error: str
+    critique: list[str]          # critic issues fed back to the writer
     iterations: int
+    error: str
 
+
+def new_state(topic: str, session_id: str = "", job_id: str = "", session_history=None, ltm_context: str = "") -> ResearchState:
+    return ResearchState(
+        topic=topic, session_id=session_id, job_id=job_id,
+        session_history=session_history or [], ltm_context=ltm_context,
+        sub_questions=[], sources=[], evidence=[], summaries=[],
+        report="", verified=False, critique=[], iterations=0, error="",
+    )
+
+
+# ─── LLM helpers ──────────────────────────────────────────────────────────────
 
 async def _tz_call(config: Config, function_name: str, message: str) -> str:
     return await with_retry(
@@ -36,172 +63,175 @@ async def _tz_call_once(config: Config, function_name: str, message: str) -> str
     async with httpx.AsyncClient(timeout=120) as client:
         response = await client.post(
             f"{config.tensorzero_url}/inference",
-            json={
-                "function_name": function_name,
-                "input": {"messages": [{"role": "user", "content": message}]},
-            },
+            json={"function_name": function_name, "input": {"messages": [{"role": "user", "content": message}]}},
         )
         response.raise_for_status()
         return response.json()["content"][0]["text"]
 
 
-class SearchAgent:
-    """Finds key facts. Receives session history so it understands what the user has asked before."""
+def parse_json(text: str, default):
+    """LLMs sometimes wrap JSON in ``` fences or add a sentence. Pull out the first JSON value."""
+    match = re.search(r"(\{.*\}|\[.*\])", text, re.DOTALL)
+    if not match:
+        return default
+    try:
+        return json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return default
 
+
+# ─── Agents ───────────────────────────────────────────────────────────────────
+
+class PlannerAgent:
+    def __init__(self, config: Config):
+        self.config = config
+
+    @traceable(run_type="tool", name="agent:planner")
+    async def run(self, topic: str, session_history: list[dict]) -> list[str]:
+        history = "\n".join(f"{m['role']}: {m['content']}" for m in session_history[-4:])
+        reply = await _tz_call(
+            self.config, "research_json",
+            f"Break this research topic into 3 to 5 focused web-search questions.\n"
+            f"Topic: {topic}\nRecent conversation (may be empty):\n{history}\n\n"
+            f'Return JSON: {{"questions": ["...", "..."]}}',
+        )
+        parsed = parse_json(reply, {})
+        questions = parsed.get("questions", []) if isinstance(parsed, dict) else []
+        questions = [q for q in questions if isinstance(q, str) and q.strip()][:5]
+        return questions or [topic]
+
+
+class SearchAgent:
     def __init__(self, config: Config):
         self.config = config
 
     @traceable(run_type="tool", name="agent:search")
-    async def run(self, topic: str, session_history: list[dict]) -> str:
-        logger.info(f"SearchAgent: researching '{topic}'")
-
-        history_ctx = ""
-        if session_history:
-            recent = session_history[-4:]  # last 4 turns for context
-            history_ctx = "\n\nPrevious conversation context (use this to understand what the user already knows and what angle they care about):\n"
-            history_ctx += "\n".join(f"{m['role'].upper()}: {m['content']}" for m in recent)
-
-        return await _tz_call(
-            self.config,
-            "research_summarize",
-            f"You are a research specialist. Find and list 5 key facts, recent developments, "
-            f"and important details about: {topic}. Be thorough and specific."
-            f"{history_ctx}",
-        )
+    async def run(self, topic: str, questions: list[str]) -> tuple[list[dict], list[dict]]:
+        if not self.config.tavily_api_key:
+            # No search key configured: fall back to the model's own knowledge (original behaviour)
+            logger.warning("TAVILY_API_KEY not set - using model knowledge, reports will have no sources")
+            text = await _tz_call(self.config, "research_summarize",
+                                  f"List 5 key facts and recent developments about: {topic}")
+            return [], [{"source_id": 0, "text": text}]
+        return await gather_evidence(self.config, topic, questions)
 
 
 class SummarizeAgent:
-    """Condenses raw search results into structured bullet points."""
-
     def __init__(self, config: Config):
         self.config = config
 
     @traceable(run_type="tool", name="agent:summarize")
-    async def run(self, search_results: list[str]) -> str:
-        logger.info("SummarizeAgent: condensing search results")
-        combined = "\n\n".join(search_results)
+    async def run(self, topic: str, evidence: list[dict]) -> str:
+        blocks = "\n\n".join(f"[{e['source_id']}] {e['text']}" for e in evidence)
         return await _tz_call(
-            self.config,
-            "research_summarize",
-            f"Summarize these research findings into clear, structured bullet points:\n\n{combined}",
+            self.config, "research_summarize",
+            f"Topic: {topic}\n\nEvidence excerpts, each tagged with its source number:\n{blocks}\n\n"
+            f"Write concise bullet-point notes of the important facts. End every bullet with the "
+            f"source number(s) it came from, like [2] or [1][3]. Only use facts present in the excerpts.",
         )
 
 
 class WriterAgent:
-    """
-    Produces the final structured report. If a related previous report exists in LTM,
-    it uses it as reference so the new report builds on existing knowledge rather than
-    starting from scratch.
-    """
-
     def __init__(self, config: Config):
         self.config = config
 
     @traceable(run_type="tool", name="agent:writer")
-    async def run(self, topic: str, summaries: list[str], ltm_context: str) -> str:
-        logger.info("WriterAgent: drafting report")
-        combined = "\n\n".join(summaries)
-
-        ltm_section = ""
-        if ltm_context:
-            ltm_section = (
-                f"\n\nPREVIOUS RESEARCH ON A RELATED TOPIC (use this as reference — "
-                f"build on it, correct outdated information, and highlight what has changed):\n"
-                f"{ltm_context[:2000]}"
-            )
-
-        return await _tz_call(
-            self.config,
-            "report_write",
-            f"Write a comprehensive, well-structured research report on: '{topic}'\n\n"
-            f"Current research findings:\n{combined}"
-            f"{ltm_section}\n\n"
-            f"Include: Executive Summary, Key Findings, Analysis, and Conclusion.",
+    async def run(self, topic: str, summaries: list[str], sources: list[dict], ltm_context: str,
+                   critique: list[str], previous_draft: str) -> str:
+        notes = "\n\n".join(summaries)
+        prompt = (
+            f"Write a well-structured research report on: '{topic}'\n\n"
+            f"Research notes (with source numbers):\n{notes}\n\n"
+            f"Available sources:\n{format_sources(sources) or '(none)'}\n\n"
+            f"Rules: sections Executive Summary, Key Findings, Analysis, Conclusion. "
+            f"Every factual claim must carry its citation like [1]. Do NOT write a Sources list; "
+            f"it is added automatically."
         )
+        if ltm_context:
+            prompt += f"\n\nPrevious research on a related topic (build on it, flag what changed):\n{ltm_context[:2000]}"
+        if critique:
+            # Phase 1: the critic's reasons reach the writer, so the retry fixes real problems
+            issues = "\n".join(f"- {i}" for i in critique)
+            prompt += f"\n\nYour previous draft was rejected for these issues. Fix all of them:\n{issues}"
+            prompt += f"\n\nPrevious draft:\n{previous_draft[:self.config.agent_report_truncate]}"
+        report = await _tz_call(self.config, "report_write", prompt)
+        if sources:
+            report = report.rstrip() + "\n\n## Sources\n" + format_sources(sources)
+        return report
 
 
 class CriticAgent:
-    """Verifies factual consistency and logical coherence of the report."""
-
     def __init__(self, config: Config):
         self.config = config
 
     @traceable(run_type="tool", name="agent:critic")
-    async def run(self, report: str) -> bool:
-        logger.info("CriticAgent: verifying report")
-        check = await _tz_call(
-            self.config,
-            "research_summarize",
-            f"Review this report for factual consistency and logical coherence. "
-            f"Reply with YES if it passes or NO with a brief reason:\n\n"
-            f"{report[:self.config.agent_report_truncate]}",
+    async def run(self, report: str, sources: list[dict]) -> tuple[bool, list[str]]:
+        reply = await _tz_call(
+            self.config, "research_json",
+            f"Review this research report. Check: factual consistency, logical coherence, all four "
+            f"sections present, and that factual claims carry [n] citations "
+            f"({len(sources)} sources exist; citation numbers above {len(sources)} are invalid).\n\n"
+            f"Report:\n{report[:self.config.agent_report_truncate]}\n\n"
+            f'Return JSON: {{"pass": true or false, "issues": ["short, specific problem", ...]}}',
         )
-        return check.strip().upper().startswith("YES")
+        verdict = parse_json(reply, {})
+        if not isinstance(verdict, dict):
+            return True, []  # unreadable verdict: don't loop forever on a parsing problem
+        issues = [str(i) for i in verdict.get("issues", [])][:8]
+        return bool(verdict.get("pass", False)), issues
 
+
+# ─── Orchestrator / graph ─────────────────────────────────────────────────────
 
 class OrchestratorAgent:
-    """
-    Coordinates all sub-agents. Passes session history to SearchAgent and LTM context
-    to WriterAgent so the pipeline is genuinely context-aware. If the critic rejects
-    the report it loops back for another pass (up to agent_max_iterations times).
-    """
-
     def __init__(self, config: Config):
         self.config = config
+        self.planner = PlannerAgent(config)
         self.search_agent = SearchAgent(config)
         self.summarize_agent = SummarizeAgent(config)
         self.writer_agent = WriterAgent(config)
         self.critic_agent = CriticAgent(config)
 
-    @traceable(run_type="chain", name="orchestrator:search")
+    async def plan_node(self, state: ResearchState) -> dict:
+        return {"sub_questions": await self.planner.run(state["topic"], state.get("session_history", []))}
+
     async def search_node(self, state: ResearchState) -> dict:
-        result = await self.search_agent.run(state["topic"], state.get("session_history", []))
-        return {"search_results": [result]}
+        sources, evidence = await self.search_agent.run(state["topic"], state["sub_questions"])
+        return {"sources": sources, "evidence": evidence}
 
-    @traceable(run_type="chain", name="orchestrator:summarize")
     async def summarize_node(self, state: ResearchState) -> dict:
-        summary = await self.summarize_agent.run(state["search_results"])
-        return {"summaries": [summary]}
+        return {"summaries": [await self.summarize_agent.run(state["topic"], state["evidence"])]}
 
-    @traceable(run_type="chain", name="orchestrator:write")
     async def write_node(self, state: ResearchState) -> dict:
         report = await self.writer_agent.run(
-            state["topic"],
-            state["summaries"],
-            state.get("ltm_context", ""),
+            state["topic"], state["summaries"], state["sources"], state.get("ltm_context", ""),
+            state.get("critique", []), state.get("report", ""),
         )
         return {"report": report, "iterations": state.get("iterations", 0) + 1}
 
-    @traceable(run_type="chain", name="orchestrator:verify")
     async def verify_node(self, state: ResearchState) -> dict:
-        verified = await self.critic_agent.run(state["report"])
-        return {"verified": verified}
+        passed, issues = await self.critic_agent.run(state["report"], state["sources"])
+        return {"verified": passed, "critique": issues}
 
     def route(self, state: ResearchState) -> str:
-        """Orchestrator decision: retry search or finish."""
         if not state["verified"] and state.get("iterations", 0) < self.config.agent_max_iterations:
-            logger.info(f"Critic rejected report — retrying (iteration {state['iterations']})")
-            return "search"
+            logger.info(f"Critic rejected report: {state.get('critique')}")
+            return "write"  # rewrite with the critic's issues; no need to search again
         return END
 
 
 def build_graph(config: Config):
-    orchestrator = OrchestratorAgent(config)
-    workflow = StateGraph(ResearchState)
-
-    workflow.add_node("search", orchestrator.search_node)
-    workflow.add_node("summarize", orchestrator.summarize_node)
-    workflow.add_node("write", orchestrator.write_node)
-    workflow.add_node("verify", orchestrator.verify_node)
-
-    workflow.add_edge(START, "search")
-    workflow.add_edge("search", "summarize")
-    workflow.add_edge("summarize", "write")
-    workflow.add_edge("write", "verify")
-    workflow.add_conditional_edges(
-        "verify",
-        orchestrator.route,
-        {"search": "search", END: END},
-    )
-
-    return workflow.compile()
+    o = OrchestratorAgent(config)
+    g = StateGraph(ResearchState)
+    g.add_node("plan", o.plan_node)
+    g.add_node("search", o.search_node)
+    g.add_node("summarize", o.summarize_node)
+    g.add_node("write", o.write_node)
+    g.add_node("verify", o.verify_node)
+    g.add_edge(START, "plan")
+    g.add_edge("plan", "search")
+    g.add_edge("search", "summarize")
+    g.add_edge("summarize", "write")
+    g.add_edge("write", "verify")
+    g.add_conditional_edges("verify", o.route, {"write": "write", END: END})
+    return g.compile()

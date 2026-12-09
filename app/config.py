@@ -66,6 +66,11 @@ class Config:
         self.consumer_name: str = data.get("CONSUMER_NAME", socket.gethostname())
         self.result_ttl: int = int(data.get("RESULT_TTL", 3600))
 
+        # Web search (Phase 1)
+        self.tavily_api_key: str = data.get("TAVILY_API_KEY", "")
+        self.search_max_results: int = int(data.get("SEARCH_MAX_RESULTS", 5))
+        self.evidence_top_k: int = int(data.get("EVIDENCE_TOP_K", 12))
+
         # Agent tuning
         self.agent_report_truncate: int = int(data.get("AGENT_REPORT_TRUNCATE", 3000))
         self.agent_max_iterations: int = int(data.get("AGENT_MAX_ITERATIONS", 2))
