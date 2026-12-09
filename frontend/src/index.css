@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+/* Readable typography for the rendered Markdown report */
+.report h2 { @apply mt-6 mb-2 text-lg font-semibold text-sky-300; }
+.report h3 { @apply mt-4 mb-1 font-semibold; }
+.report p { @apply my-2 leading-7; }
+.report ul { @apply my-2 list-disc pl-6; }
+.report ol { @apply my-2 list-decimal pl-6; }
+.report li { @apply my-1; }
+.report table { @apply my-3 w-full text-sm; }
+.report th, .report td { @apply border border-slate-700 px-2 py-1; }
+.report a.cite { @apply text-sky-400 no-underline hover:underline; }

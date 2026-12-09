@@ -1,5 +1,5 @@
 # Phase 0: run the whole stack on your laptop with `docker compose up --build`
-# App: http://localhost:8000   API docs: http://localhost:8000/docs
+# React UI: http://localhost:5173   API: http://localhost:8000   API docs: http://localhost:8000/docs
 services:
   redis:
     image: redis:7-alpine
@@ -36,6 +36,11 @@ services:
       redis: { condition: service_started }
       postgres: { condition: service_healthy }
       tensorzero: { condition: service_started }
+
+  frontend:                                 # Phase 2: React app on http://localhost:5173
+    build: { context: ., dockerfile: frontend/Dockerfile }
+    ports: ["5173:80"]
+    depends_on: [app]
 
 volumes:
   pgdata:

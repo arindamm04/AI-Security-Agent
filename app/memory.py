@@ -55,6 +55,8 @@ async def db_migrate(config: Config) -> None:
             )
         """)
         await conn.execute("CREATE INDEX IF NOT EXISTS sources_report_idx ON sources (report_id)")
+        # Phase 2: evaluation scores shown in the UI
+        await conn.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS scores JSONB")
         await conn.execute("CREATE INDEX IF NOT EXISTS reports_created_idx ON reports (created_at DESC)")
 
 
@@ -133,3 +135,58 @@ async def ltm_diff(config: Config, topic: str) -> str | None:
             lineterm="",
         ))
         return "\n".join(diff_lines[:config.ltm_diff_limit * 10]) or "No significant changes detected."
+
+
+# ─── Phase 2: report browsing for the frontend ────────────────────────────────
+
+async def save_scores(report_id: str, scores: dict) -> None:
+    async with get_pool().acquire() as conn:
+        await conn.execute("UPDATE reports SET scores = $2::jsonb WHERE id = $1", report_id, json.dumps(scores))
+
+
+async def list_reports(query: str = "", limit: int = 50) -> list[dict]:
+    """Newest first; optional case-insensitive text search over topic and report."""
+    async with get_pool().acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, topic, LEFT(report, 240) AS preview, created_at, scores
+            FROM reports
+            WHERE $1 = '' OR topic ILIKE '%' || $1 || '%' OR report ILIKE '%' || $1 || '%'
+            ORDER BY created_at DESC LIMIT $2
+            """,
+            query, limit,
+        )
+    return [_row(r) for r in rows]
+
+
+async def get_report(report_id: str) -> dict | None:
+    async with get_pool().acquire() as conn:
+        row = await conn.fetchrow("SELECT id, topic, report, created_at, scores FROM reports WHERE id = $1", report_id)
+        if not row:
+            return None
+        srcs = await conn.fetch(
+            "SELECT cite_num AS id, url, title FROM sources WHERE report_id = $1 ORDER BY cite_num", report_id
+        )
+    return {**_row(row), "sources": [dict(s) for s in srcs]}
+
+
+async def get_previous_report(report_id: str) -> dict | None:
+    """The report on the same topic created just before this one (for side-by-side compare)."""
+    async with get_pool().acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT p.id, p.topic, p.report, p.created_at, p.scores
+            FROM reports r JOIN reports p ON p.topic = r.topic AND p.created_at < r.created_at
+            WHERE r.id = $1 ORDER BY p.created_at DESC LIMIT 1
+            """,
+            report_id,
+        )
+    return _row(row) if row else None
+
+
+def _row(r) -> dict:
+    d = dict(r)
+    d["created_at"] = d["created_at"].isoformat()
+    if isinstance(d.get("scores"), str):
+        d["scores"] = json.loads(d["scores"])
+    return d

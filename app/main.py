@@ -5,7 +5,7 @@ import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime
 from fastapi import FastAPI, HTTPException, Request, Depends
-from fastapi.responses import Response, FileResponse
+from fastapi.responses import Response, FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import redis.asyncio as aioredis
@@ -21,7 +21,9 @@ from app.pool import init_pool, close_pool
 from app.auth import require_api_key
 from app.cache import cache_get, cache_set
 from app.guardrails import validate_input, validate_output
-from app.memory import session_add, session_get, ltm_search, ltm_search_related, ltm_store, ltm_diff, db_migrate
+from app.memory import (session_add, session_get, ltm_search, ltm_search_related, ltm_store, ltm_diff, db_migrate,
+                        save_scores, list_reports, get_report, get_previous_report)
+from app.progress import emit, sse_events
 from app.queue import push_job, get_result, set_result, ensure_group, consume_jobs, ack_job
 from app.agents import build_graph, new_state
 from app.output import generate_pdf, generate_json_report, get_report_diff
@@ -69,14 +71,16 @@ async def _process_job(data: dict, msg_id: str):
         cached = await cache_get(redis_client, config, topic)
         if cached:
             log.info("Cache hit")
+            await emit(redis_client, job_id, "cache", "done", "answered from semantic cache")
             report_text = cached
-            await ltm_store(config, topic, report_text, str(uuid.uuid4()))
+            await ltm_store(config, topic, report_text, job_id)
         else:
             ltm_hit = await ltm_search(config, topic)
             if ltm_hit:
                 log.info("LTM hit")
+                await emit(redis_client, job_id, "cache", "done", "answered from long-term memory")
                 report_text = ltm_hit["report"]
-                await ltm_store(config, topic, report_text, str(uuid.uuid4()))
+                await ltm_store(config, topic, report_text, job_id)
             else:
                 log.info("Running multi-agent pipeline")
                 # Find a related (not identical) previous report for the writer to reference
@@ -92,7 +96,7 @@ async def _process_job(data: dict, msg_id: str):
                 ok, reason = await validate_output(config, report_text)
                 if not ok:
                     await set_result(redis_client, config, job_id, {"status": "blocked", "error": reason})
-                    await ack_job(redis_client, config, msg_id)
+                    await emit(redis_client, job_id, "blocked", "done", reason)
                     return
                 await cache_set(redis_client, config, topic, report_text)
                 sources = final_state.get("sources", [])
@@ -100,10 +104,11 @@ async def _process_job(data: dict, msg_id: str):
 
         await session_add(redis_client, config, session_id, "assistant", report_text[:config.session_content_truncate])
         diff = await ltm_diff(config, topic)
-        result: dict = {"status": "done", "topic": topic, "report": report_text, "diff": diff, "sources": sources}
+        result: dict = {"status": "done", "report_id": job_id, "topic": topic, "report": report_text,
+                        "diff": diff, "sources": sources}
 
-        # Per-query evaluation runs automatically on every job
-        asyncio.create_task(evaluate_report(config, job_id, topic, report_text))
+        # Per-query evaluation runs automatically on every job; scores are saved for the UI
+        asyncio.create_task(_evaluate_and_store(job_id, topic, report_text))
 
         if output_format == "pdf":
             pdf_bytes = generate_pdf(topic, report_text)
@@ -112,12 +117,27 @@ async def _process_job(data: dict, msg_id: str):
             result["structured"] = generate_json_report(topic, report_text, job_id, datetime.utcnow())
 
         await set_result(redis_client, config, job_id, result)
+        await emit(redis_client, job_id, "done", "done")
         log.info("Job completed successfully")
     except Exception as e:
         log.error(f"Job failed: {traceback.format_exc()}")
         await set_result(redis_client, config, job_id, {"status": "error", "error": str(e)})
+        await emit(redis_client, job_id, "error", "done", str(e))
     finally:
         await ack_job(redis_client, config, msg_id)
+
+
+async def _evaluate_and_store(job_id: str, topic: str, report: str) -> None:
+    try:
+        scores = await evaluate_report(config, job_id, topic, report)
+        await save_scores(job_id, scores)
+        await redis_client.setex(f"scores:{job_id}", config.result_ttl, __import__("json").dumps(scores))
+    except Exception as e:
+        logger.warning(f"Evaluation failed for {job_id}: {e}")
+
+
+async def _emit_progress(job_id: str, stage: str, status: str, detail: str = "") -> None:
+    await emit(redis_client, job_id, stage, status, detail)
 
 
 @asynccontextmanager
@@ -126,7 +146,7 @@ async def lifespan(app: FastAPI):
     redis_client = await aioredis.from_url(config.redis_url, decode_responses=True)
     await init_pool(config)
     await db_migrate(config)
-    graph = build_graph(config)
+    graph = build_graph(config, emit=_emit_progress)
     app.state.config = config
     asyncio.create_task(_worker_loop())
     yield
@@ -251,3 +271,47 @@ async def trigger_batch_evaluation(req: BatchEvalRequest):
         raise HTTPException(status_code=400, detail="No topics found. Submit at least one research job first.")
     asyncio.create_task(run_batch_evaluation(config, graph, topics))
     return {"message": "Batch evaluation started in background", "topics": len(topics)}
+
+
+# ─── Phase 2: endpoints for the React frontend ────────────────────────────────
+
+@app.get("/stream/{job_id}", dependencies=[Depends(require_api_key)])
+async def stream_progress(job_id: str):
+    """Server-Sent Events: one `data: {...}` line per agent step until the job finishes."""
+    return StreamingResponse(
+        sse_events(redis_client, job_id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/result/{job_id}/scores", dependencies=[Depends(require_api_key)])
+async def job_scores(job_id: str):
+    raw = await redis_client.get(f"scores:{job_id}")
+    if raw:
+        return {"status": "done", "scores": __import__("json").loads(raw)}
+    report = await get_report(job_id)
+    if report and report.get("scores"):
+        return {"status": "done", "scores": report["scores"]}
+    return {"status": "pending"}
+
+
+@app.get("/reports", dependencies=[Depends(require_api_key)])
+async def reports_list(q: str = ""):
+    return {"reports": await list_reports(q)}
+
+
+@app.get("/reports/{report_id}", dependencies=[Depends(require_api_key)])
+async def report_detail(report_id: str):
+    report = await get_report(report_id)
+    if not report:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return report
+
+
+@app.get("/reports/{report_id}/compare", dependencies=[Depends(require_api_key)])
+async def report_compare(report_id: str):
+    current = await get_report(report_id)
+    if not current:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return {"current": current, "previous": await get_previous_report(report_id)}

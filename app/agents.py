@@ -189,33 +189,51 @@ class CriticAgent:
 # ─── Orchestrator / graph ─────────────────────────────────────────────────────
 
 class OrchestratorAgent:
-    def __init__(self, config: Config):
+    def __init__(self, config: Config, emit=None):
         self.config = config
+        self.emit = emit  # Phase 2: async callback(job_id, stage, status, detail) for live progress
         self.planner = PlannerAgent(config)
         self.search_agent = SearchAgent(config)
         self.summarize_agent = SummarizeAgent(config)
         self.writer_agent = WriterAgent(config)
         self.critic_agent = CriticAgent(config)
 
+    async def _progress(self, state: ResearchState, stage: str, status: str, detail: str = "") -> None:
+        if self.emit:
+            await self.emit(state.get("job_id", ""), stage, status, detail)
+
     async def plan_node(self, state: ResearchState) -> dict:
-        return {"sub_questions": await self.planner.run(state["topic"], state.get("session_history", []))}
+        await self._progress(state, "plan", "start")
+        questions = await self.planner.run(state["topic"], state.get("session_history", []))
+        await self._progress(state, "plan", "done", f"{len(questions)} sub-questions")
+        return {"sub_questions": questions}
 
     async def search_node(self, state: ResearchState) -> dict:
+        await self._progress(state, "search", "start")
         sources, evidence = await self.search_agent.run(state["topic"], state["sub_questions"])
+        await self._progress(state, "search", "done", f"{len(sources)} sources")
         return {"sources": sources, "evidence": evidence}
 
     async def summarize_node(self, state: ResearchState) -> dict:
-        return {"summaries": [await self.summarize_agent.run(state["topic"], state["evidence"])]}
+        await self._progress(state, "summarize", "start")
+        summary = await self.summarize_agent.run(state["topic"], state["evidence"])
+        await self._progress(state, "summarize", "done")
+        return {"summaries": [summary]}
 
     async def write_node(self, state: ResearchState) -> dict:
+        attempt = state.get("iterations", 0) + 1
+        await self._progress(state, "write", "start", f"draft {attempt}")
         report = await self.writer_agent.run(
             state["topic"], state["summaries"], state["sources"], state.get("ltm_context", ""),
             state.get("critique", []), state.get("report", ""),
         )
-        return {"report": report, "iterations": state.get("iterations", 0) + 1}
+        await self._progress(state, "write", "done", f"draft {attempt}")
+        return {"report": report, "iterations": attempt}
 
     async def verify_node(self, state: ResearchState) -> dict:
+        await self._progress(state, "verify", "start")
         passed, issues = await self.critic_agent.run(state["report"], state["sources"])
+        await self._progress(state, "verify", "done", "passed" if passed else f"{len(issues)} issues found")
         return {"verified": passed, "critique": issues}
 
     def route(self, state: ResearchState) -> str:
@@ -225,8 +243,8 @@ class OrchestratorAgent:
         return END
 
 
-def build_graph(config: Config):
-    o = OrchestratorAgent(config)
+def build_graph(config: Config, emit=None):
+    o = OrchestratorAgent(config, emit)
     g = StateGraph(ResearchState)
     g.add_node("plan", o.plan_node)
     g.add_node("search", o.search_node)

@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/api.ts","./src/main.tsx","./src/components/DiffView.tsx","./src/components/ProgressTimeline.tsx","./src/components/ReportView.tsx","./src/components/ScoreGauges.tsx","./src/hooks/useResearchJob.ts","./src/pages/ReportDetailPage.tsx","./src/pages/ReportsPage.tsx","./src/pages/ResearchPage.tsx"],"version":"5.9.3"}
