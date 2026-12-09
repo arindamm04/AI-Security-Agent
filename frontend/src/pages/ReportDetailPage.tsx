@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { api, type Report } from "../api";
 import { ReportView } from "../components/ReportView";
 import { ScoreGauges } from "../components/ScoreGauges";
@@ -10,6 +10,7 @@ export function ReportDetailPage() {
   const [data, setData] = useState<{ current: Report; previous: Report | null } | null>(null);
   const [showDiff, setShowDiff] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
 
   useEffect(() => {
     api.compare(id).then(setData).catch((e) => setError(e.message));
@@ -21,7 +22,15 @@ export function ReportDetailPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">{current.topic}</h1>
+      <div className="flex items-start justify-between gap-4">
+        <h1 className="text-2xl font-semibold">{current.topic}</h1>
+        <button className="shrink-0 text-sm text-slate-400 hover:text-rose-400"
+                onClick={async () => {
+                  if (!confirm("Delete this report?")) return;
+                  await api.deleteReport(current.id);
+                  navigate("/reports");
+                }}>Delete</button>
+      </div>
       <ScoreGauges scores={current.scores} />
       {previous ? (
         <button className="rounded border border-slate-700 px-3 py-1 text-sm hover:bg-slate-800"

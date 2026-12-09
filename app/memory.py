@@ -57,6 +57,18 @@ async def db_migrate(config: Config) -> None:
         await conn.execute("CREATE INDEX IF NOT EXISTS sources_report_idx ON sources (report_id)")
         # Phase 2: evaluation scores shown in the UI
         await conn.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS scores JSONB")
+        # Phase 4: user accounts and report ownership
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id            TEXT PRIMARY KEY,
+                email         TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                role          TEXT NOT NULL DEFAULT 'user',
+                created_at    TIMESTAMP NOT NULL DEFAULT NOW()
+            )
+        """)
+        await conn.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS user_id TEXT")
+        await conn.execute("CREATE INDEX IF NOT EXISTS reports_user_idx ON reports (user_id, created_at DESC)")
         # Phase 3: every blocked request, for spotting attack patterns
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS security_events (
@@ -72,17 +84,18 @@ async def db_migrate(config: Config) -> None:
         await conn.execute("CREATE INDEX IF NOT EXISTS reports_created_idx ON reports (created_at DESC)")
 
 
-async def ltm_store(config: Config, topic: str, report: str, report_id: str, sources: list[dict] | None = None) -> None:
+async def ltm_store(config: Config, topic: str, report: str, report_id: str, sources: list[dict] | None = None,
+                    user_id: str | None = None) -> None:
     embedding = await asyncio.to_thread(lambda: _model.encode(topic).tolist())
     pool = get_pool()
     async with pool.acquire() as conn:
         await conn.execute(
             """
-            INSERT INTO reports (id, topic, report, embedding, created_at)
-            VALUES ($1, $2, $3, $4::vector, $5)
+            INSERT INTO reports (id, topic, report, embedding, created_at, user_id)
+            VALUES ($1, $2, $3, $4::vector, $5, $6)
             ON CONFLICT (id) DO NOTHING
             """,
-            report_id, topic, report, str(embedding), datetime.utcnow(),
+            report_id, topic, report, str(embedding), datetime.utcnow(), user_id,
         )
         if sources:
             await conn.executemany(
@@ -156,24 +169,29 @@ async def save_scores(report_id: str, scores: dict) -> None:
         await conn.execute("UPDATE reports SET scores = $2::jsonb WHERE id = $1", report_id, json.dumps(scores))
 
 
-async def list_reports(query: str = "", limit: int = 50) -> list[dict]:
-    """Newest first; optional case-insensitive text search over topic and report."""
+async def list_reports(user_id: str, query: str = "", limit: int = 50) -> list[dict]:
+    """The user's own reports, newest first; optional case-insensitive text search."""
     async with get_pool().acquire() as conn:
         rows = await conn.fetch(
             """
             SELECT id, topic, LEFT(report, 240) AS preview, created_at, scores
             FROM reports
-            WHERE $1 = '' OR topic ILIKE '%' || $1 || '%' OR report ILIKE '%' || $1 || '%'
-            ORDER BY created_at DESC LIMIT $2
+            WHERE user_id = $1
+              AND ($2 = '' OR topic ILIKE '%' || $2 || '%' OR report ILIKE '%' || $2 || '%')
+            ORDER BY created_at DESC LIMIT $3
             """,
-            query, limit,
+            user_id, query, limit,
         )
     return [_row(r) for r in rows]
 
 
-async def get_report(report_id: str) -> dict | None:
+async def get_report(report_id: str, user_id: str) -> dict | None:
+    """Phase 4: filtered by owner, so guessing another report's id returns nothing (no IDOR)."""
     async with get_pool().acquire() as conn:
-        row = await conn.fetchrow("SELECT id, topic, report, created_at, scores FROM reports WHERE id = $1", report_id)
+        row = await conn.fetchrow(
+            "SELECT id, topic, report, created_at, scores FROM reports WHERE id = $1 AND user_id = $2",
+            report_id, user_id,
+        )
         if not row:
             return None
         srcs = await conn.fetch(
@@ -182,18 +200,26 @@ async def get_report(report_id: str) -> dict | None:
     return {**_row(row), "sources": [dict(s) for s in srcs]}
 
 
-async def get_previous_report(report_id: str) -> dict | None:
-    """The report on the same topic created just before this one (for side-by-side compare)."""
+async def get_previous_report(report_id: str, user_id: str) -> dict | None:
+    """The same user's report on the same topic created just before this one."""
     async with get_pool().acquire() as conn:
         row = await conn.fetchrow(
             """
             SELECT p.id, p.topic, p.report, p.created_at, p.scores
-            FROM reports r JOIN reports p ON p.topic = r.topic AND p.created_at < r.created_at
-            WHERE r.id = $1 ORDER BY p.created_at DESC LIMIT 1
+            FROM reports r JOIN reports p
+              ON p.topic = r.topic AND p.created_at < r.created_at AND p.user_id = r.user_id
+            WHERE r.id = $1 AND r.user_id = $2
+            ORDER BY p.created_at DESC LIMIT 1
             """,
-            report_id,
+            report_id, user_id,
         )
     return _row(row) if row else None
+
+
+async def delete_report(report_id: str, user_id: str) -> bool:
+    async with get_pool().acquire() as conn:
+        status = await conn.execute("DELETE FROM reports WHERE id = $1 AND user_id = $2", report_id, user_id)
+    return status.endswith(" 1")
 
 
 def _row(r) -> dict:

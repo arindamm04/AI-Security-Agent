@@ -6,15 +6,23 @@ import redis.asyncio as aioredis
 from app.config import Config
 
 
-async def push_job(redis: aioredis.Redis, config: Config, topic: str, session_id: str, output_format: str) -> str:
+async def push_job(redis: aioredis.Redis, config: Config, topic: str, session_id: str, output_format: str,
+                   user_id: str = "") -> str:
     job_id = str(uuid.uuid4())
+    # Phase 4: remember who owns the job so only they can read its result and progress
+    await redis.setex(f"job_owner:{job_id}", config.result_ttl, user_id)
     await redis.xadd(config.stream_key, {
         "job_id": job_id,
         "topic": topic,
         "session_id": session_id,
         "output_format": output_format,
+        "user_id": user_id,
     })
     return job_id
+
+
+async def job_owner(redis: aioredis.Redis, job_id: str) -> str | None:
+    return await redis.get(f"job_owner:{job_id}")
 
 
 async def get_result(redis: aioredis.Redis, config: Config, job_id: str) -> dict | None:

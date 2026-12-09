@@ -12,10 +12,19 @@ export type ReportSummary = { id: string; topic: string; preview: string; create
 export type Report = ReportSummary & { report: string; sources: Source[] };
 export type ProgressEvent = { stage: string; status: "start" | "done"; detail: string; ts: number };
 
-// Phase 2 uses the shared API key saved in the browser.
+export type User = { id: string; email: string; role: "user" | "admin" };
+
+// Phase 4: the JWT from login is sent as "Authorization: Bearer <token>".
+// (localStorage is simple; an httpOnly cookie is safer against XSS - a good next step.)
+export const tokenStore = {
+  get: () => localStorage.getItem("token"),
+  set: (t: string) => localStorage.setItem("token", t),
+  clear: () => localStorage.removeItem("token"),
+};
+
 export function authHeaders(): Record<string, string> {
-  const key = localStorage.getItem("apiKey") ?? "";
-  return key ? { "X-API-Key": key } : {};
+  const token = tokenStore.get();
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -23,6 +32,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     ...init,
     headers: { "Content-Type": "application/json", ...authHeaders(), ...(init.headers ?? {}) },
   });
+  if (res.status === 401 && tokenStore.get()) {
+    tokenStore.clear(); // expired or invalid token: send the user back to login
+    window.location.assign("/login");
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.detail ?? `Request failed (${res.status})`);
@@ -30,7 +43,16 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+type AuthResponse = { access_token: string; user: User };
+
 export const api = {
+  signup: (email: string, password: string) =>
+    request<AuthResponse>("/auth/signup", { method: "POST", body: JSON.stringify({ email, password }) }),
+  login: (email: string, password: string) =>
+    request<AuthResponse>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+  me: () => request<User>("/auth/me"),
+  deleteAccount: () => request<{ deleted: boolean }>("/auth/me", { method: "DELETE" }),
+  deleteReport: (id: string) => request<{ deleted: boolean }>(`/reports/${id}`, { method: "DELETE" }),
   startResearch: (topic: string, sessionId: string) =>
     request<{ job_id: string; session_id: string }>("/research", {
       method: "POST",

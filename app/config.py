@@ -35,8 +35,13 @@ class Config:
         self.database_url: str = data["DATABASE_URL"]
         self.tensorzero_url: str = data["TENSORZERO_URL"]
 
-        # Auth
-        self.api_key: str = data.get("API_KEY", "")
+        # Auth (Phase 4): JWT user accounts replace the single shared API key
+        self.jwt_secret: str = data.get("JWT_SECRET", "")
+        if len(self.jwt_secret) < 32:
+            raise RuntimeError("JWT_SECRET must be set to a random string of at least 32 characters")
+        self.jwt_hours: int = int(data.get("JWT_HOURS", 24))
+        self.admin_emails: list[str] = [e.strip().lower() for e in data.get("ADMIN_EMAILS", "").split(",") if e.strip()]
+        self.daily_report_quota: int = int(data.get("DAILY_REPORT_QUOTA", 20))
 
         # LangSmith tracing
         self.langsmith_api_key: str = data.get("LANGSMITH_API_KEY", "")
