@@ -9,3 +9,7 @@ One line per command that failed during the advanced build, and how it was fixed
 | 0 | `docker compose up`: `Bind for 0.0.0.0:6379 failed: port is already allocated` (another project's Redis/Postgres) | Made host ports configurable: `REDIS_HOST_PORT=6380`, `POSTGRES_HOST_PORT=5433` in `.env` |
 | 0 | Report started with the model's hidden reasoning ("We need to produce...") | gpt-oss returns a `thought` block first; app reads `content[0]`. Set `extra_body` `include_reasoning=false`, `reasoning_effort=low` in `tensorzero.toml` |
 | 0 | TensorZero log: `429 Too Many Requests ... TPM Limit 8000` | Normal on the free tier; routing falls back to the 20b model automatically |
+| 1 | `git cherry-pick 8a4788b`: conflicts in `.env.example`, `tensorzero.toml`, `app/agents.py`, `app/main.py` | Kept Groq routing + added `research_json`; app files: took the answer key (my side was only import sorting; ruff re-sorts in Phase 7) |
+| 1 | Report cited as `【2】` (gpt-oss style), 0 plain `[n]` citations | Tightened writer prompt + normalize `【n】`/`【n†...】` to `[n]` in `WriterAgent` |
+| 1 | No planner/critic lines in logs | Added `logger.info` for planner sub-questions and every critic verdict |
+| 1 | Critic said the report "ends abruptly / no Conclusion" | Critic only saw the first 3000 chars. Set `AGENT_REPORT_TRUNCATE=7000` |

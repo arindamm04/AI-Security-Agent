@@ -7,7 +7,8 @@ Structure every report with these markdown sections:
 
 Rules:
 - Use precise, professional language.
-- Every factual claim must cite its source number in square brackets, e.g. [2].
+- Every factual claim must cite its source number in plain ASCII square brackets, e.g. [2] or [1][3].
+  Never use 【2】, (2), superscripts or any other citation style.
 - Only state facts supported by the provided notes; if evidence is thin, say so.
 - Do not pad with generic statements.
 - If given a previous report on a related topic, reference it explicitly and highlight what has changed.

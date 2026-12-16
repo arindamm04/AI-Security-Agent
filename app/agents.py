@@ -98,6 +98,7 @@ class PlannerAgent:
         parsed = parse_json(reply, {})
         questions = parsed.get("questions", []) if isinstance(parsed, dict) else []
         questions = [q for q in questions if isinstance(q, str) and q.strip()][:5]
+        logger.info(f"Planner sub-questions: {questions or [topic]}")
         return questions or [topic]
 
 
@@ -155,6 +156,8 @@ class WriterAgent:
             prompt += f"\n\nYour previous draft was rejected for these issues. Fix all of them:\n{issues}"
             prompt += f"\n\nPrevious draft:\n{previous_draft[:self.config.agent_report_truncate]}"
         report = await _tz_call(self.config, "report_write", prompt)
+        # Groq's gpt-oss models like to cite as 【2】 or 【2†L4-L9】; the UI links plain [2]
+        report = re.sub(r"【(\d+)(?:†[^】]*)?】", r"[\1]", report)
         if sources:
             report = report.rstrip() + "\n\n## Sources\n" + format_sources(sources)
         return report
@@ -176,8 +179,10 @@ class CriticAgent:
         )
         verdict = parse_json(reply, {})
         if not isinstance(verdict, dict):
+            logger.warning(f"Critic verdict was not JSON, treating as pass: {reply[:200]!r}")
             return True, []  # unreadable verdict: don't loop forever on a parsing problem
         issues = [str(i) for i in verdict.get("issues", [])][:8]
+        logger.info(f"Critic verdict: pass={bool(verdict.get('pass', False))} issues={issues}")
         return bool(verdict.get("pass", False)), issues
 
 
