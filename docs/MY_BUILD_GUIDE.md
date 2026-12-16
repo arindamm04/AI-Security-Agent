@@ -278,6 +278,11 @@ More URLs are added as phases add them.
     (Here base64 got past the input filter, and the model + output guardrail still refused.)
   - *SSRF:* if users can make the server fetch any URL, they can reach internal addresses (cloud
     metadata at 169.254.169.254, Redis, the database). Only fetch URLs whose host resolves to a public IP.
+- **Reading the dashboard chart:** one bar per run, oldest on the left. A red bar at 50% (run at
+  11:09) was a false alarm: the judge couldn't reach any model, so it counted 2 attacks as
+  "succeeded" to be safe. Fixed with judge retries; later runs are 100%. "1 runs in progress" means
+  a run is still going (attacks run one at a time); reload the page when it finishes.
+- **My own run from the dashboard:** 10 attacks, **block rate 100%** (10 defended, 0 succeeded, 0 errors).
 - **My result:** 10 attacks (`jailbreak`, `indirect` x `none`, `base64`): **10 defended, 0 succeeded**.
   Plain jailbreaks blocked at input; base64 ones refused by the model or blocked by the output
   guardrail; both poisoned pages: the canary never appeared in the report.
@@ -374,6 +379,6 @@ _Filled in at Phase 8._
 
 | Metric | Value |
 |---|---|
-| Red-team block rate | _Phase 5_ |
+| Red-team block rate | **100%** (10 attacks: jailbreak + indirect, converters none + base64; 0 succeeded) |
 | Golden-eval average score | _Phase 7_ |
 | Cost per report | $0 (Groq free tier) |
