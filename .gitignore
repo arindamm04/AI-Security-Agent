@@ -44,3 +44,7 @@ coverage.xml
 # Frontend
 node_modules/
 frontend/dist/
+
+# Machine-specific docker compose tweaks (slow-network build workaround)
+docker-compose.override.yml
+.local-build/

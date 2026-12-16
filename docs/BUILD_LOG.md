@@ -17,3 +17,8 @@ One line per command that failed during the advanced build, and how it was fixed
 | 2 | `docker compose up --build`: frontend `npm run build` exit code 127 | No `.dockerignore`: Windows `node_modules` overwrote the Linux ones in the image. Added `.dockerignore` (also keeps `.env`, `venv`, `.git` out of images) |
 | 2 | `npm run build` on Windows modified tracked `frontend/tsconfig.tsbuildinfo` | `git checkout` it; a build artifact (the answer key stops tracking it later) |
 | 2 | `/stream/<id>` died with `redis.exceptions.TimeoutError: Timeout reading from redis:6379` | redis-py 8 defaults `socket_timeout=5`; SSE blocks 15 s. Set `socket_timeout=30` in `app/main.py` |
+| 4 | `git cherry-pick 91edd22`: conflicts in `app/auth.py`, `requirements.txt`, `index.html` (deleted vs modified) | auth.py rewritten (took new version); requirements: only a missing final newline on my side; index.html: old UI replaced by React, my change was only the title, so deleted |
+| 4 | `docker compose up --build` ran > 20 min | pip installed the CUDA (GPU) PyTorch, several GB. `app/Dockerfile` now installs CPU-only torch in its own cached layer. Network was also slow (~50 KB/s) |
+| 4 | Pinned CDN IPs via `extra_hosts`: worked briefly, then that node went slow too; `lookup auth.docker.io: no such host` once | Network too unstable for IP pins. Wheels downloaded on the host (`.local-build/`, git-ignored) + override Dockerfile |
+| 4 | Local build: `No matching distribution found for uvloop` | pip on Windows skips Linux-only packages; download `uvloop` explicitly (in `refresh-wheels.sh`) |
+| 4 | Stopped build commands kept running in Docker (orphan `docker-compose.exe` processes) | Stopped those processes by PID |

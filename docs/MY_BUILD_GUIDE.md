@@ -189,6 +189,49 @@ More URLs are added as phases add them.
   - *Why `X-Forwarded-For` is spoofable:* any client can send that header. Only trust the entry added
     by your own proxy (`TRUSTED_PROXIES=1` = take the address one hop in), or attackers dodge rate limits.
 
+### Phase 4: user accounts
+
+- **Problem it solved:** before, there was one shared API key (or none). Anyone could read anyone's
+  reports just by guessing an id, and there was no limit per person.
+- **What changed:**
+  - `app/auth.py` (rewritten): passwords are hashed with **bcrypt**; login returns a signed **JWT**
+    (a token that says who you are and expires after `JWT_HOURS`); `get_current_user` checks it on
+    every request; `require_admin` guards admin pages; `check_quota` limits reports per day.
+  - `app/memory.py`: new `users` table; every report query filters by `user_id`.
+  - `app/queue.py`: each job remembers its owner. Result, stream, scores, PDF and cancel check it.
+  - `app/main.py`: `/auth/signup`, `/auth/login`, `/auth/me`, `DELETE /auth/me`, `DELETE /reports/{id}`.
+    `/stats` and `/security/events` are admin-only.
+  - `frontend/src/auth.tsx`, `pages/LoginPage.tsx`: login state for the whole site, protected pages.
+  - `index.html`: the old single-page UI was removed (the React site replaces it).
+- **Changes I made:**
+  - `JWT_SECRET` was generated randomly and written into `.env` (never printed).
+    `ADMIN_EMAILS` = your email, `DAILY_REPORT_QUOTA=20`.
+  - Wiped the local test database (`docker compose down -v`) because old reports had no owner.
+  - `app/Dockerfile`: installs the **CPU-only PyTorch** first. Before, pip downloaded the GPU version
+    (several GB) on every rebuild.
+  - **Slow Docker builds on this PC:** inside Docker, downloads from PyPI and Debian ran at ~15 KB/s
+    (the PC itself downloads at 10 MB/s over IPv6; Docker only has IPv4, and some CDN routes are bad).
+    Fix, local only and git-ignored: Python packages are downloaded on Windows into
+    `.local-build/wheels`, and `docker-compose.override.yml` builds the app from
+    `.local-build/app.Dockerfile`, which installs from that folder. See "Slow Docker builds" below.
+- **How to check it yourself:**
+  1. Open http://localhost:5173. You are sent to the login page. Sign up with your admin email.
+  2. Run one report. It shows under **My Reports**.
+  3. In a private browser window, sign up as a second user. That user sees **no** reports, and
+     opening your report's URL gives "not found".
+  4. Without logging in: `curl -i http://localhost:8000/reports` gives `401`.
+  5. Passwords are stored hashed:
+     `docker compose exec postgres psql -U dbadmin researchdb -c "select email, left(password_hash,7), role from users;"`
+     Every hash starts with `$2b$` (bcrypt). The real password is never stored.
+- **What you should be able to explain in an interview:**
+  - *Authentication vs authorization:* authentication = who are you (login, JWT); authorization =
+    what may you do (owner-only reports, admin-only pages). An **IDOR** bug is when the app checks
+    the first but not the second, so changing an id in the URL shows someone else's data.
+    We return 404 (not 403) so attackers can't even learn the id exists.
+  - *Why bcrypt:* it is slow on purpose and salts every hash, so a stolen database is very hard to
+    crack. Login gives one error for "no such user" and "wrong password" so attackers can't find
+    which emails have accounts.
+
 <!-- NEXT PHASE -->
 
 ## Settings in .env
@@ -211,6 +254,11 @@ Names only. Never share the values.
 | `ALLOWED_ORIGINS` | Websites allowed to call the API from a browser (CORS) | `http://localhost:5173` |
 | `TRUSTED_PROXIES` | How many proxies in front of the app add `X-Forwarded-For` | `1` |
 | `INJECTION_MODEL` | Optional Hugging Face injection classifier (700 MB) | empty |
+| `JWT_SECRET` | Signs login tokens. Long random string, keep secret. Changing it logs everyone out | random, 48+ chars |
+| `JWT_HOURS` | How long a login lasts | `24` |
+| `ADMIN_EMAILS` | Comma-separated emails that become admin when they sign up | your email |
+| `DAILY_REPORT_QUOTA` | Reports per normal user per day (admins unlimited) | `20` |
+| `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW` | Requests per IP per window (seconds) | `10` / `60` |
 | `REDIS_HOST_PORT` / `POSTGRES_HOST_PORT` | Ports on your PC for Redis/Postgres | `6380` / `5433` here |
 
 ## Free-tier limits and what to do when you hit them
@@ -228,9 +276,31 @@ Names only. Never share the values.
 | `port is already allocated` on `docker compose up` | Another program uses that port. Change `REDIS_HOST_PORT` / `POSTGRES_HOST_PORT` in `.env` |
 | `docker: error during connect` / `docker info` fails | Start Docker Desktop and wait for it to say "running" |
 | Report starts with "We need to produce..." | The model's thinking leaked. Check `include_reasoning = false` in `tensorzero/tensorzero.toml`, then `docker compose up --build -d tensorzero` |
+| `docker compose up --build` takes forever / pip `Read timed out` | Slow route from Docker to the PyPI/Debian CDN. See "Slow Docker builds" below |
+| Build error `No matching distribution found for X` | A new package isn't in `.local-build/wheels`. Run the refresh script (see "Slow Docker builds") |
+| Website says you are logged out after changing `.env` | `JWT_SECRET` changed, so old tokens are invalid. Log in again |
 | `429 Too Many Requests` in tensorzero logs | Groq free-tier limit. Wait a minute |
 
 (Full list of every failure during the build: `docs/BUILD_LOG.md`.)
+
+## Slow Docker builds (this PC only)
+
+Docker on this PC downloads from PyPI/Debian very slowly, so the app image is built from packages
+downloaded on Windows first. Two git-ignored files do this:
+
+- `docker-compose.override.yml`: tells compose to use `.local-build/app.Dockerfile` for the app.
+- `.local-build/app.Dockerfile`: installs packages from `.local-build/wheels` (no internet needed).
+
+When `requirements.txt` changes (or a build says `No matching distribution found`), refresh the wheels
+in Git Bash from the repo folder, then rebuild:
+
+```bash
+bash .local-build/refresh-wheels.sh requirements.txt
+docker compose up --build -d
+```
+
+On another PC (or if your network is fixed), delete `docker-compose.override.yml` and the normal
+`app/Dockerfile` is used.
 
 ## Deploying to AWS later
 
