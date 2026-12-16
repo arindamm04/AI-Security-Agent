@@ -46,6 +46,10 @@ Docker Desktop must be running first (whale icon in the taskbar).
 | http://localhost:8000/health | `{"status":"ok"}` if the API is alive | No |
 | http://localhost:8000/docs | Interactive API documentation (try every endpoint) | No (Phase 0-3) |
 | http://localhost:8001 | Red-team dashboard: run attacks, see block rate | `DASHBOARD_TOKEN` from `.env` |
+| http://localhost:8000/metrics | Prometheus metrics of the API (text) | No |
+| http://localhost:9090 | Prometheus: targets, metrics, alert rules | No (local only) |
+| http://localhost:3001 | Grafana dashboard "Research Agent" | No (local only, read-only) |
+| http://localhost:16686 | Jaeger: traces of each API request | No (local only) |
 | http://localhost:3000 | TensorZero gateway (used by the app, no web page) | - |
 
 More URLs are added as phases add them.
@@ -333,6 +337,66 @@ More URLs are added as phases add them.
     twice but are never lost; poison jobs go to a dead-letter stream after a few tries.
   - *Vector index (HNSW):* instead of comparing a new topic with every cached one, a graph index
     finds the nearest embeddings in roughly logarithmic time.
+
+### Phase 7: tests, evals, observability
+
+- **Problem it solved:** nothing checked a change automatically, and in production you couldn't
+  see whether the app was healthy, slow or failing.
+- **What changed:**
+  - `tests/`: 28 unit and API tests (fake Redis, in-memory database, fake embeddings, so no
+    internet or API keys needed) + 3 integration tests against a real Postgres with pgvector.
+  - `evals/run_golden.py`, `golden.json`: **golden-set evals**: 20 fixed topics; the agents write a
+    report on each, LLM judges score it, and citations are checked. Average scores are compared with
+    a baseline; the run fails if quality drops.
+  - `.github/workflows/ci.yml`: on every push: ruff lint, tests, integration tests, frontend lint and
+    build, Terraform validate; golden evals on `main` only (they cost tokens).
+  - `ruff.toml`, `frontend/eslint.config.js`: linters for Python and TypeScript.
+  - `app/observability.py`: Prometheus metrics (`/metrics` on the API, port 9100 on the worker) and
+    optional OpenTelemetry tracing (sent to Jaeger).
+  - `observability/`: Prometheus config, 4 alert rules, a ready-made Grafana dashboard.
+- **Changes I made for the free stack:**
+  - `ci.yml` (`golden-evals` job): no OpenAI key; it runs only if `GROQ_API_KEY` and `TAVILY_API_KEY`
+    secrets exist; `--limit 3` instead of 8 topics.
+  - Fixed two unfair eval judges: the completeness judge only saw the first 1,500 characters (so it
+    never saw the Conclusion) and now also gets all section headings; the hallucination judge
+    treated 2026 facts as "impossible dates" and is now told today's date.
+  - Lint fixes in my own `app/pdf.py`. `ruff` also restored the sorted imports I had before.
+  - Python virtual environment for tests in `.venv` (git-ignored).
+- **How to check it yourself** (VS Code terminal, in the repo folder):
+  1. Lint: `.venv\Scripts\ruff check .` gives "All checks passed!"
+  2. Unit tests: `.venv\Scripts\python -m pytest -m "not integration" -q` gives **28 passed**.
+  3. Integration tests (PowerShell):
+     `$env:TEST_DATABASE_URL="postgresql://dbadmin:localpassword@localhost:5433/researchdb"; .venv\Scripts\python -m pytest -m integration -q`
+     gives **3 passed**. (Port 5433 on this PC; it leaves a few small test rows in the local database.)
+  4. Frontend: `cd frontend`, `npm run lint`, `npm run build`, `cd ..`
+  5. Metrics: http://localhost:8000/metrics (text list of counters).
+  6. Prometheus: http://localhost:9090/targets shows `api` and `worker` **UP**; Alerts tab shows 4 rules.
+  7. Grafana: http://localhost:3001 (no login locally), Dashboards, "Research Agent".
+  8. Jaeger: http://localhost:16686, service `research-api`, Find Traces. (Use the website once
+     first; `/health` and `/metrics` are not traced.)
+  9. Golden evals: see "Running the golden evals" below.
+- **What you should be able to explain in an interview:**
+  - *Tests vs evals:* tests check exact, deterministic behaviour (pass/fail). LLM output changes
+    every run, so evals compare **average scores** on a fixed topic set against a baseline, with a tolerance.
+  - *Three pillars of observability:* logs (what happened), metrics (how much / how fast, for
+    dashboards and alerts) and traces (where the time went inside one request). Alert on symptoms
+    users feel (error rate, slow API, failing jobs), not on every internal detail.
+- **My results:** ruff clean, **28 unit + 3 integration tests passed**, ESLint + build OK, Prometheus
+  targets up, Grafana and Jaeger working. Golden eval with 1 topic: citation validity **1.0**,
+  citation coverage **0.90**, all sections **1.0**, relevance **0.9** (scores taken before the judge
+  fixes; the 3-topic run is still to do, see below).
+
+#### Running the golden evals
+
+They need the same settings as the worker. `scripts/run_golden_local.py` reads `.env` (it never prints a
+key), points at this PC's local ports and runs the eval. From the repo folder:
+
+```
+.venv\Scripts\python scripts\run_golden_local.py --limit 3
+```
+
+It uses about 8 Groq requests per topic, so run it when your daily quota has reset. The first time,
+add `--update-baseline` to save the scores as the baseline; later runs compare against it.
 
 <!-- NEXT PHASE -->
 
