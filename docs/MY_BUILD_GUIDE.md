@@ -42,6 +42,7 @@ Docker Desktop must be running first (whale icon in the taskbar).
 
 | URL | What you see | Login needed? |
 |---|---|---|
+| http://localhost:5173 | **The website** (React): research, live progress, My Reports | No (Phase 2-3) |
 | http://localhost:8000/health | `{"status":"ok"}` if the API is alive | No |
 | http://localhost:8000/docs | Interactive API documentation (try every endpoint) | No (Phase 0-3) |
 | http://localhost:3000 | TensorZero gateway (used by the app, no web page) | - |
@@ -117,6 +118,40 @@ More URLs are added as phases add them.
     so every claim can be checked.
   - *Reflection loop:* a second agent (the critic) reviews the output and returns structured JSON
     feedback; the writer fixes exactly those issues. Bounded by a max-iterations setting.
+
+### Phase 2: React frontend with live progress
+
+- **Problem it solved:** the old page was one HTML file that asked "is it done yet?" every few
+  seconds and showed nothing while the agents worked.
+- **What changed:**
+  - `app/progress.py` (new): each agent step writes an event to a Redis Stream `progress:<job_id>`.
+    `GET /stream/{job_id}` sends those events to the browser as **Server-Sent Events (SSE)**.
+  - `app/main.py`: new endpoints `/stream`, `/reports`, `/reports/{id}`, `/reports/{id}/compare`,
+    `/result/{id}/scores`.
+  - `frontend/` (new): React + Vite + TypeScript + Tailwind. `src/api.ts` holds every backend call,
+    `src/hooks/useResearchJob.ts` starts a job and listens to the stream, `src/components/` has the
+    progress timeline, the Markdown report with clickable `[n]` citations, score gauges and a diff view.
+  - `frontend/Dockerfile` + `nginx.conf`: build the site, serve it with nginx on port 5173, and
+    forward `/api/...` to FastAPI.
+- **Fixes I made:**
+  - Added `.dockerignore`. Without it, Docker copied my Windows `node_modules` into the Linux image
+    and the build failed (exit code 127). It also keeps `.env` out of every image.
+  - The new Redis library (redis-py 8) gives up on any read after 5 seconds. The live stream waits
+    up to 15 seconds for the next event, so it crashed. Fixed with `socket_timeout=30` in `app/main.py`.
+- **How to check it yourself:**
+  1. Open http://localhost:5173. You see the Research page.
+  2. Type a topic and start it. The steps light up one by one:
+     plan, search, summarize, write, verify, done.
+  3. When it's done, the report shows with clickable `[n]` citations and quality scores.
+  4. Open **My Reports**. The report is in the list.
+  5. Command-line version: `curl -N http://localhost:8000/stream/<job_id>` prints one
+     `data: {...}` line per step, live.
+- **What you should be able to explain in an interview:**
+  - *SSE vs polling vs WebSockets:* SSE is one long HTTP response that the server keeps writing to;
+    it is one-way (server → browser), simple, and works through proxies. Polling wastes requests;
+    WebSockets are two-way, which we don't need.
+  - *Why a Redis Stream, not pub/sub:* a stream keeps the events, so a browser that connects late
+    still sees every step that already happened.
 
 <!-- NEXT PHASE -->
 
