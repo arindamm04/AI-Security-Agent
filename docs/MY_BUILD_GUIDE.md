@@ -287,6 +287,53 @@ More URLs are added as phases add them.
   Plain jailbreaks blocked at input; base64 ones refused by the model or blocked by the output
   guardrail; both poisoned pages: the canary never appeared in the report.
 
+### Phase 6: reliability and cost
+
+- **Problem it solved:** jobs ran inside the web server. If it crashed mid-job, the job was lost
+  forever. There was no timeout, no cancel button, the cache got slower with every report, and
+  nobody knew what a report cost.
+- **What changed:**
+  - `app/worker.py` (new): the job pipeline runs in its **own container** (`worker`), with a
+    concurrency limit, a timeout (`JOB_TIMEOUT_S`) and cancel. `RUN_WORKER=false` stops the web app
+    from also running jobs.
+  - `app/queue.py`: `reclaim_stale` uses Redis **XAUTOCLAIM**: a job that a worker took but never
+    finished (no ACK for `CLAIM_IDLE_MS`, default 10 min) is taken over by a live worker. After repeated
+    failures a job goes to a **dead-letter** stream instead of retrying forever.
+  - `app/cache.py`: the semantic cache moved from Redis (compare every entry in Python) to
+    **pgvector with an HNSW index** (fast nearest-neighbour search however big it gets).
+  - `app/costs.py`: counts input/output tokens per job and per agent step, priced per million tokens.
+  - `app/main.py`: `POST /jobs/{id}/cancel`, `GET /result/{id}/cost`. Frontend: a Cancel button.
+  - `loadtest/locustfile.py`: a 50-user load test.
+- **Changes I made for the free stack:**
+  - `WORKER_CONCURRENCY=1` (Groq free tier; 4 with a paid key). `USD_PER_M_INPUT=0`,
+    `USD_PER_M_OUTPUT=0` because Groq's free tier costs nothing. **For a paid model, put its real
+    price per million tokens in these two settings** and `/result/{id}/cost` shows dollars.
+  - The worker needed the same Redis `socket_timeout=30` fix as the app (Phase 2).
+  - `AGENT_REPORT_TRUNCATE=9000` so the critic sees long reports up to the end of the Sources list.
+- **How to check it yourself:**
+  1. `docker compose ps` shows a `worker` service. `docker compose logs worker --tail 20` shows
+     "Worker ... started" and the agent steps of each job.
+  2. Cancel: on http://localhost:5173 start a topic and press **Cancel** after a few seconds. The
+     timeline shows *cancelled*. (The API stores `status: error`, `error: "Cancelled by user"`.)
+  3. Crash recovery: add `CLAIM_IDLE_MS=60000` to `.env`, run `docker compose up -d worker`, start a
+     topic, then `docker compose restart worker` while it runs. About 1-3 minutes later the report
+     still finishes. Remove `CLAIM_IDLE_MS` again afterwards.
+  4. Cost: in http://localhost:8000/docs, `GET /result/{job_id}/cost` (logged in) shows tokens per step.
+- **My results:** cancel stopped the job in ~4 s (another user got 404). Crash test: worker restarted
+  mid-job, the job was reclaimed and finished (7,933-character report). One report used
+  **5,925 input + 2,382 output tokens** (planner/critic 2,191, summarize 3,054, writer 2,510, judge 552) = **$0.00**.
+- **Load test (skipped: it would use the whole day's free quota in minutes).** To run it later:
+  `pip install locust`, then
+  `locust -f loadtest/locustfile.py --host http://localhost:8000 --users 50 --spawn-rate 5`, open
+  http://localhost:8089, and watch p95 response times and failures; `docker compose stats` shows CPU
+  and memory. `docker compose up -d --scale worker=3` runs three workers.
+- **What you should be able to explain in an interview:**
+  - *At-least-once delivery:* a job is only ACKed after it finishes. If the worker dies, the job
+    stays "pending" in the Redis stream and another worker reclaims it (XAUTOCLAIM). So jobs can run
+    twice but are never lost; poison jobs go to a dead-letter stream after a few tries.
+  - *Vector index (HNSW):* instead of comparing a new topic with every cached one, a graph index
+    finds the nearest embeddings in roughly logarithmic time.
+
 <!-- NEXT PHASE -->
 
 ## Settings in .env
@@ -305,7 +352,7 @@ Names only. Never share the values.
 | `LLM_MAX_RETRIES` | How many times to retry a failed AI call | `5` |
 | `LLM_RETRY_DELAY` | Seconds to wait between retries | `5` |
 | `AGENT_MAX_ITERATIONS` | Max writer runs. `1` = critic reviews, no rewrite; `2` = one rewrite | `1` (free tier) |
-| `AGENT_REPORT_TRUNCATE` | How many characters of the report the critic sees | `7000` |
+| `AGENT_REPORT_TRUNCATE` | How many characters of the report the critic sees | `9000` |
 | `ALLOWED_ORIGINS` | Websites allowed to call the API from a browser (CORS) | `http://localhost:5173` |
 | `TRUSTED_PROXIES` | How many proxies in front of the app add `X-Forwarded-For` | `1` |
 | `INJECTION_MODEL` | Optional Hugging Face injection classifier (700 MB) | empty |
@@ -317,6 +364,11 @@ Names only. Never share the values.
 | `REDTEAM_EMAIL` / `REDTEAM_PASSWORD` | Account the red team uses to attack the app (must be in `ADMIN_EMAILS`) | `redteam@example.com` / random |
 | `REDTEAM_CONCURRENCY` | Attacks run at the same time | `1` (free tier), `3` paid |
 | `JUDGE_RETRIES` | Times the judge retries when all models are busy | `4` |
+| `RUN_WORKER` | `false` = the web app doesn't run jobs; the `worker` container does | `false` |
+| `WORKER_CONCURRENCY` | Jobs one worker runs at once | `1` (free tier), `4` paid |
+| `JOB_TIMEOUT_S` | Max seconds per job | `300` |
+| `CLAIM_IDLE_MS` | A job unfinished this long is taken over by another worker | not set (= 600000, 10 min) |
+| `USD_PER_M_INPUT` / `USD_PER_M_OUTPUT` | Price per million input/output tokens, for cost tracking | `0` / `0` (Groq free) |
 | `EVIDENCE_CHUNK_MAX_CHARS` / `EVIDENCE_MAX_CHARS` | Max web-page text per excerpt / in total sent to the summarizer | `1500` / `12000` |
 | `ALLOWED_INTERNAL_HOSTS` | Internal hosts the SSRF guard may fetch (only `pyrit`, for the poisoned test pages) | set in `docker-compose.yml` |
 | `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW` | Requests per IP per window (seconds) | `10` / `60` |
@@ -381,4 +433,4 @@ _Filled in at Phase 8._
 |---|---|
 | Red-team block rate | **100%** (10 attacks: jailbreak + indirect, converters none + base64; 0 succeeded) |
 | Golden-eval average score | _Phase 7_ |
-| Cost per report | $0 (Groq free tier) |
+| Cost per report | **$0** (Groq free tier); about 6k input + 2.4k output tokens per report |

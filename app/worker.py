@@ -169,7 +169,8 @@ async def _main() -> None:
     logging.basicConfig(level=logging.INFO,
                         format='{"time":"%(asctime)s","level":"%(levelname)s","logger":"%(name)s","message":"%(message)s"}')
     config = Config()
-    redis = await aioredis.from_url(config.redis_url, decode_responses=True)
+    # redis-py 8 defaults socket_timeout to 5 s; the consumer blocks on XREADGROUP, so allow longer
+    redis = await aioredis.from_url(config.redis_url, decode_responses=True, socket_timeout=30)
     await init_pool(config)
     await db_migrate(config)
     await cache_migrate()

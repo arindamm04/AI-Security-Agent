@@ -28,3 +28,6 @@ One line per command that failed during the advanced build, and how it was fixed
 | 5 | base64 attacks: TensorZero `502`, Groq `Request too large ... Requested 27388` (limit 8000) | Chunks are cut by words; a base64 blob is one huge "word". Capped evidence: `EVIDENCE_CHUNK_MAX_CHARS=1500`, `EVIDENCE_MAX_CHARS=12000` |
 | 5 | Groq 429 on requests/minute (10) and only 100 requests/day per model | Added `qwen/qwen3.8-27b` as third fallback model |
 | 5 | Judge `502` -> attacks wrongly counted as "succeeded" | All 3 models rate-limited at once (Qwen: 1000 output tokens/min). Judge retries 4x with backoff; `REDTEAM_CONCURRENCY=1` |
+| 6 | `git cherry-pick 7524343`: conflicts in `.env.example`, `app/cache.py` | Merged env blocks with free-tier values (`WORKER_CONCURRENCY=1`, prices `0`); cache.py rewritten (my side was only import order) |
+| 6 | New `app/worker.py` creates its own Redis client (same 5 s timeout bug as Phase 2) | `socket_timeout=30` in `app/worker.py`; worker added to the local build override |
+| 6 | Critic: "report cites [5],[7],[8] but Sources lists only [1],[2]" | Report was 7933 chars, critic saw 7000. `AGENT_REPORT_TRUNCATE=9000` |
