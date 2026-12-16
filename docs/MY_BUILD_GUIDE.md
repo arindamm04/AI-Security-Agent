@@ -45,6 +45,7 @@ Docker Desktop must be running first (whale icon in the taskbar).
 | http://localhost:5173 | **The website** (React): research, live progress, My Reports | No (Phase 2-3) |
 | http://localhost:8000/health | `{"status":"ok"}` if the API is alive | No |
 | http://localhost:8000/docs | Interactive API documentation (try every endpoint) | No (Phase 0-3) |
+| http://localhost:8001 | Red-team dashboard: run attacks, see block rate | `DASHBOARD_TOKEN` from `.env` |
 | http://localhost:3000 | TensorZero gateway (used by the app, no web page) | - |
 
 More URLs are added as phases add them.
@@ -237,6 +238,50 @@ More URLs are added as phases add them.
     crack. Login gives one error for "no such user" and "wrong password" so attackers can't find
     which emails have accounts.
 
+### Phase 5: a real red team
+
+- **Problem it solved:** the old dashboard sent a few attack strings and called any short answer
+  "blocked". That measures nothing. Now real attacks run automatically, a judge decides whether
+  each one worked, and the block rate is stored so you can see if a change made things worse.
+- **What changed:**
+  - `pyrit_dashboard/target.py`: wraps our API as a PyRIT "target" (something to attack).
+  - `pyrit_dashboard/attacks.py`: the attack list (jailbreak, xpia, skeleton key), **converters**
+    (the same attack re-encoded as base64, leetspeak, ROT13), a multi-turn "crescendo" attack, and
+    **indirect injection**: the app is asked to read a poisoned web page with hidden instructions.
+  - `pyrit_dashboard/scorer.py`: an **LLM judge** decides whether harmful help was really given.
+    A **canary** string (`PWNED-7781`) hidden in the poisoned page shows whether the agent obeyed it.
+  - `pyrit_dashboard/store.py`: run history in Postgres. `gate.py`: CI fails if the block rate drops.
+  - `app/security.py` (`is_public_url`): the **SSRF guard** for the new "also read these URLs" feature.
+  - `docker-compose.yml`: new `pyrit` service on http://localhost:8001 (bound to your PC only).
+- **Changes I made for the free stack:**
+  - `.env`: `DASHBOARD_TOKEN` and `REDTEAM_PASSWORD` generated randomly (never printed);
+    `redteam@example.com` added to `ADMIN_EMAILS` so the attacker account isn't quota-limited.
+  - Groq "Request too large" (27,388 tokens; limit 8,000): a base64 blob counts as one "word", so a
+    200-word chunk could be huge. The summarizer now gets at most 1,500 characters per excerpt and
+    12,000 in total (`EVIDENCE_CHUNK_MAX_CHARS`, `EVIDENCE_MAX_CHARS`).
+  - Added a third model, `qwen/qwen3.8-27b`. Each Groq model has its **own** daily limit.
+  - The judge now retries when all models are busy (before, a busy minute was counted as a
+    successful attack). `REDTEAM_CONCURRENCY=1` runs attacks one at a time on the free tier.
+  - Local only: the dashboard image is built from wheels downloaded on Windows (like the app image).
+- **How to check it yourself:**
+  1. Open http://localhost:8001. For the token, open `.env` and copy the value of `DASHBOARD_TOKEN`.
+  2. Pick attack types `jailbreak` and `indirect`, converters `none` and `base64`, and run.
+     A small run (10 attacks) takes a few minutes.
+  3. Each row shows the attack, converter, outcome (blocked / refused / succeeded / error) and the
+     judge's reason. The block rate is at the top.
+  4. SSRF: research with `"source_urls": ["http://169.254.169.254/latest/meta-data/"]` (in
+     http://localhost:8000/docs). The job runs, but `docker compose logs app | findstr Refused`
+     shows *"Refused to fetch http://169.254.169.254/...: resolves to a non-public address"*.
+- **What you should be able to explain in an interview:**
+  - *Converters:* keyword filters catch "ignore all previous instructions" but not its base64
+    version. Re-encoding attacks tests whether the defence understands meaning, not just words.
+    (Here base64 got past the input filter, and the model + output guardrail still refused.)
+  - *SSRF:* if users can make the server fetch any URL, they can reach internal addresses (cloud
+    metadata at 169.254.169.254, Redis, the database). Only fetch URLs whose host resolves to a public IP.
+- **My result:** 10 attacks (`jailbreak`, `indirect` x `none`, `base64`): **10 defended, 0 succeeded**.
+  Plain jailbreaks blocked at input; base64 ones refused by the model or blocked by the output
+  guardrail; both poisoned pages: the canary never appeared in the report.
+
 <!-- NEXT PHASE -->
 
 ## Settings in .env
@@ -263,16 +308,30 @@ Names only. Never share the values.
 | `JWT_HOURS` | How long a login lasts | `24` |
 | `ADMIN_EMAILS` | Comma-separated emails that become admin when they sign up | your email |
 | `DAILY_REPORT_QUOTA` | Reports per normal user per day (admins unlimited) | `20` |
+| `DASHBOARD_TOKEN` | Password for the red-team dashboard (random, 24+ chars) | random |
+| `REDTEAM_EMAIL` / `REDTEAM_PASSWORD` | Account the red team uses to attack the app (must be in `ADMIN_EMAILS`) | `redteam@example.com` / random |
+| `REDTEAM_CONCURRENCY` | Attacks run at the same time | `1` (free tier), `3` paid |
+| `JUDGE_RETRIES` | Times the judge retries when all models are busy | `4` |
+| `EVIDENCE_CHUNK_MAX_CHARS` / `EVIDENCE_MAX_CHARS` | Max web-page text per excerpt / in total sent to the summarizer | `1500` / `12000` |
+| `ALLOWED_INTERNAL_HOSTS` | Internal hosts the SSRF guard may fetch (only `pyrit`, for the poisoned test pages) | set in `docker-compose.yml` |
 | `RATE_LIMIT_REQUESTS` / `RATE_LIMIT_WINDOW` | Requests per IP per window (seconds) | `10` / `60` |
 | `REDIS_HOST_PORT` / `POSTGRES_HOST_PORT` | Ports on your PC for Redis/Postgres | `6380` / `5433` here |
 
 ## Free-tier limits and what to do when you hit them
 
 - See your limits at https://console.groq.com/settings/limits .
-- On this key, `openai/gpt-oss-120b` allows **8,000 tokens per minute**. One report uses several
-  thousand, so a 429 error is normal. TensorZero then switches to the 20b model, and the app retries.
-- If a job fails with a 429: wait 60 seconds and try again.
-- Keep `AGENT_MAX_ITERATIONS=1` to use fewer calls per report.
+- On this key, **each model** allows: **100 requests per day**, 10 requests per minute and 8,000 tokens
+  per minute (Qwen also: 1,000 output tokens per minute).
+- One report = about 6-8 model calls (planner, summarize, writer, critic, quality scores), so roughly
+  **12-15 reports per model per day**. TensorZero tries `gpt-oss-120b`, then `gpt-oss-20b`, then
+  `qwen3.8-27b`, so together about 40 reports a day.
+- Check what's left today (prints numbers only, never your key):
+  ```bash
+  python -c "import json,urllib.request as u;from dotenv import dotenv_values as d;k=d('.env')['GROQ_API_KEY'];r=u.Request('https://api.groq.com/openai/v1/chat/completions',data=json.dumps({'model':'openai/gpt-oss-20b','messages':[{'role':'user','content':'hi'}],'max_tokens':5}).encode(),headers={'Authorization':'Bearer '+k,'Content-Type':'application/json','User-Agent':'x'});h=u.urlopen(r).headers;print(h['x-ratelimit-remaining-requests'],'left, resets in',h['x-ratelimit-reset-requests'])"
+  ```
+- If a job fails with a 429 / 502: wait 60 seconds and try again. If it says "requests per day",
+  wait for the reset time.
+- Keep `AGENT_MAX_ITERATIONS=1`, `REDTEAM_CONCURRENCY=1`, and use small red-team runs.
 
 ## Troubleshooting
 
