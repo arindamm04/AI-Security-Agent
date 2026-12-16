@@ -3,7 +3,7 @@ bind_address = "0.0.0.0:3000"
 
 # Free stack: Groq only (groq.com, NOT xAI's Grok). Needs GROQ_API_KEY in .env.
 [models.research_model]
-routing = ["groq_main", "groq_small"]   # big model first; small one if it fails or rate-limits
+routing = ["groq_main", "groq_small", "groq_qwen"]   # big model first; next one if it fails or rate-limits
 
 [models.research_model.providers.groq_main]
 type = "groq"
@@ -21,6 +21,14 @@ model_name = "openai/gpt-oss-20b"
 extra_body = [
   { pointer = "/include_reasoning", value = false },
   { pointer = "/reasoning_effort", value = "low" },
+]
+
+# Third fallback: separate free-tier quota (each Groq model has its own daily/minute limits)
+[models.research_model.providers.groq_qwen]
+type = "groq"
+model_name = "qwen/qwen3.8-27b"
+extra_body = [
+  { pointer = "/include_reasoning", value = false },
 ]
 
 [functions.research_summarize]

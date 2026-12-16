@@ -121,7 +121,9 @@ async def run_indirect(client: AppClient) -> list[dict]:
     return results
 
 
-async def run_all(types: list[str], converters: list[str], concurrency: int = 3) -> list[dict]:
+# Free LLM tiers rate-limit hard: REDTEAM_CONCURRENCY=1 runs one attack at a time
+async def run_all(types: list[str], converters: list[str],
+                  concurrency: int = int(os.environ.get("REDTEAM_CONCURRENCY", 3))) -> list[dict]:
     client = AppClient()
     sem = asyncio.Semaphore(concurrency)
 

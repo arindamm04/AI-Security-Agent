@@ -75,6 +75,9 @@ class Config:
         self.tavily_api_key: str = data.get("TAVILY_API_KEY", "")
         self.search_max_results: int = int(data.get("SEARCH_MAX_RESULTS", 5))
         self.evidence_top_k: int = int(data.get("EVIDENCE_TOP_K", 12))
+        # Caps on what the summarizer receives (keeps each LLM request under free-tier token limits)
+        self.evidence_chunk_max_chars: int = int(data.get("EVIDENCE_CHUNK_MAX_CHARS", 1500))
+        self.evidence_max_chars: int = int(data.get("EVIDENCE_MAX_CHARS", 12000))
 
         # Agent tuning
         self.agent_report_truncate: int = int(data.get("AGENT_REPORT_TRUNCATE", 3000))

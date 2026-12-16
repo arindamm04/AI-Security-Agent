@@ -126,8 +126,17 @@ class SummarizeAgent:
 
     @traceable(run_type="tool", name="agent:summarize")
     async def run(self, topic: str, evidence: list[dict]) -> str:
-        # Phase 3: page text is wrapped as untrusted data so hidden instructions are not obeyed
-        blocks = "\n\n".join(wrap_untrusted(e["source_id"], e["text"]) for e in evidence)
+        # Phase 3: page text is wrapped as untrusted data so hidden instructions are not obeyed.
+        # Size caps: one request must stay under the provider's tokens-per-minute limit (Groq free
+        # tier: 8000), and a single "word" (e.g. a base64 blob) can be thousands of characters.
+        parts, total = [], 0
+        for e in evidence:
+            block = wrap_untrusted(e["source_id"], e["text"][:self.config.evidence_chunk_max_chars])
+            if parts and total + len(block) > self.config.evidence_max_chars:
+                break
+            parts.append(block)
+            total += len(block)
+        blocks = "\n\n".join(parts)
         return await _tz_call(
             self.config, "research_summarize",
             f"{UNTRUSTED_NOTE}\n\nTopic: {topic}\n\nEvidence excerpts (the id attribute is the source number):\n{blocks}\n\n"

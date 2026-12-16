@@ -23,3 +23,8 @@ One line per command that failed during the advanced build, and how it was fixed
 | 4 | Local build: `No matching distribution found for uvloop` | pip on Windows skips Linux-only packages; download `uvloop` explicitly (in `refresh-wheels.sh`) |
 | 4 | Stopped build commands kept running in Docker (orphan `docker-compose.exe` processes) | Stopped those processes by PID |
 | 4 | PDF download: black boxes, raw `##`/`**`, words cut mid-line, title off the page (reported by me) | New `app/pdf.py` (ReportLab Platypus): Markdown -> headings/lists/tables/links, word wrap, page numbers, unsupported characters mapped |
+| 5 | `git cherry-pick 8a0a61f`: conflicts in `pyrit_dashboard/Dockerfile`, `requirements.txt` | Only a missing final newline on my side; took the Phase 5 versions |
+| 5 | Red-team image: same slow-download problem; `ecoji` has no wheel | Wheels for Python 3.11 in `.local-build/wheels-pyrit`; built the `ecoji` wheel locally; `.local-build/pyrit.Dockerfile` |
+| 5 | base64 attacks: TensorZero `502`, Groq `Request too large ... Requested 27388` (limit 8000) | Chunks are cut by words; a base64 blob is one huge "word". Capped evidence: `EVIDENCE_CHUNK_MAX_CHARS=1500`, `EVIDENCE_MAX_CHARS=12000` |
+| 5 | Groq 429 on requests/minute (10) and only 100 requests/day per model | Added `qwen/qwen3.8-27b` as third fallback model |
+| 5 | Judge `502` -> attacks wrongly counted as "succeeded" | All 3 models rate-limited at once (Qwen: 1000 output tokens/min). Judge retries 4x with backoff; `REDTEAM_CONCURRENCY=1` |
