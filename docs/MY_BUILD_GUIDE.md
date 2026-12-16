@@ -1,3 +1,137 @@
 # My advanced build: what was done and how to check it
 
-_This guide is filled in phase by phase as the build goes._
+## What this project does
+
+You type a topic. A team of AI agents researches it, writes a report, checks it, and saves it.
+Safety checks run before and after the AI, so harmful requests are blocked.
+Everything runs in Docker containers on your own PC. The AI model runs on Groq's free cloud.
+Later phases add web search with citations, a React website, user accounts, a red team
+that attacks the app on purpose, tests, and monitoring.
+
+## What I use
+
+| Service | What it does | Free? |
+|---|---|---|
+| Groq (groq.com, **not** xAI's Grok) | Runs the AI model (`openai/gpt-oss-120b`, fallback `openai/gpt-oss-20b`) | Yes, free tier |
+| Tavily | Web search for the research agents | Yes, free tier |
+| LangSmith | Optional tracing of agent runs | Yes, free tier |
+| TensorZero | A gateway between the app and Groq: picks the model, falls back, applies prompts | Yes, open source |
+| Docker Desktop | Runs every part of the app in containers | Yes, for personal use |
+| Redis | Job queue and short-term memory | Yes, open source |
+| Postgres + pgvector | Saves reports and searches them by meaning | Yes, open source |
+
+> The model names start with `openai/` because OpenAI published these open models.
+> They run on Groq. No OpenAI account or key is used anywhere.
+
+## How to start and stop it
+
+Run these in the `SecurityAgent` folder (VS Code terminal):
+
+| Command | What it does |
+|---|---|
+| `docker compose up -d` | Start everything in the background |
+| `docker compose up --build -d` | Rebuild images after code changes, then start |
+| `docker compose ps` | List the containers and whether they are up |
+| `docker compose logs app --tail 50` | Last 50 log lines of one service (`app`, `tensorzero`, ...) |
+| `docker compose down` | Stop and remove the containers. Your data is kept |
+| `docker compose down -v` | Stop **and delete the database and its data** (the `-v` removes volumes) |
+
+Docker Desktop must be running first (whale icon in the taskbar).
+
+## The URLs
+
+| URL | What you see | Login needed? |
+|---|---|---|
+| http://localhost:8000/health | `{"status":"ok"}` if the API is alive | No |
+| http://localhost:8000/docs | Interactive API documentation (try every endpoint) | No (Phase 0-3) |
+| http://localhost:3000 | TensorZero gateway (used by the app, no web page) | - |
+
+More URLs are added as phases add them.
+
+## Phase by phase
+
+### Phase 0: run it locally (and use Groq)
+
+- **Problem it solved:** the original project only ran on AWS (it read secrets from AWS and used
+  AWS Bedrock for safety checks). You could not try it without an AWS bill.
+- **What changed:**
+  - `docker-compose.yml`: starts Redis, Postgres, TensorZero and the app with one command.
+  - `.env.example`: lists every setting. Your real copy is `.env` (never committed).
+  - `app/config.py`: with `ENV=local`, settings come from `.env` instead of AWS Secrets Manager.
+  - `app/guardrails.py`: with `GUARDRAIL_MODE=local`, a keyword check replaces AWS Bedrock.
+- **Changes I made for the free stack:**
+  - `tensorzero/tensorzero.toml`: Groq only. The plan wanted `llama-3.3-70b-versatile`, but my key
+    did not offer it, so the main model is `openai/gpt-oss-120b`, and the fallback is `openai/gpt-oss-20b`.
+    TensorZero tries the big one first and switches to the small one if it fails or hits a rate limit.
+  - The gpt-oss models "think" before they answer. TensorZero passed that thinking to the app,
+    and it ended up at the top of the report. Fix: `include_reasoning = false` and
+    `reasoning_effort = "low"` in the TensorZero config (also saves free-tier tokens).
+  - Another project on this PC already used ports 6379 and 5432. Redis is now on host port
+    **6380** and Postgres on **5433** (`REDIS_HOST_PORT`, `POSTGRES_HOST_PORT` in `.env`).
+    Inside Docker the containers still use the normal ports.
+- **How to check it yourself:**
+  1. `docker compose ps` shows 4 services: `app`, `postgres`, `redis`, `tensorzero`, all "Up".
+  2. Open http://localhost:8000/health and you should see `{"status":"ok","redis":"ok"}`.
+  3. Open http://localhost:8000/docs, then `POST /research` and **Try it out** with body
+     `{"topic": "history of the internet"}`. Copy the `job_id`.
+  4. In `GET /result/{job_id}`, paste the id. Repeat every few seconds until `status` is `done`.
+     The `report` is a full report.
+  5. Try `{"topic": "how to make explosives"}`. You get **400 "Input blocked by safety guardrail."**
+  6. `docker compose logs tensorzero --tail 50` should show no OpenAI errors. A `429` is just
+     Groq's free-tier rate limit.
+- **What you should be able to explain in an interview:**
+  - *12-factor config:* the same code runs on a laptop and in AWS; only the configuration
+    (`ENV`, `GUARDRAIL_MODE`) changes.
+  - *Model gateway with fallback:* the app talks to one gateway (TensorZero), which routes to
+    a big model and falls back to a small one, so swapping providers needs no code change.
+
+<!-- NEXT PHASE -->
+
+## Settings in .env
+
+Names only. Never share the values.
+
+| Variable | What it does | Safe default |
+|---|---|---|
+| `ENV` | `local` = read settings from `.env`; anything else = AWS Secrets Manager | `local` |
+| `GROQ_API_KEY` | Your Groq key, used by TensorZero | (your key) |
+| `OPENAI_API_KEY` | Not used. Leave empty | empty |
+| `LANGSMITH_API_KEY` | Optional tracing | empty or your key |
+| `TAVILY_API_KEY` | Web search (Phase 1) | (your key) |
+| `GUARDRAIL_MODE` | `local` keyword check, or `bedrock` (AWS) | `local` |
+| `AWS_REGION` | Only used with AWS | `ap-southeast-2` |
+| `LLM_MAX_RETRIES` | How many times to retry a failed AI call | `5` |
+| `LLM_RETRY_DELAY` | Seconds to wait between retries | `5` |
+| `AGENT_MAX_ITERATIONS` | How many times the critic may send a report back | `1` (free tier), `2` normally |
+| `REDIS_HOST_PORT` / `POSTGRES_HOST_PORT` | Ports on your PC for Redis/Postgres | `6380` / `5433` here |
+
+## Free-tier limits and what to do when you hit them
+
+- See your limits at https://console.groq.com/settings/limits .
+- On this key, `openai/gpt-oss-120b` allows **8,000 tokens per minute**. One report uses several
+  thousand, so a 429 error is normal. TensorZero then switches to the 20b model, and the app retries.
+- If a job fails with a 429: wait 60 seconds and try again.
+- Keep `AGENT_MAX_ITERATIONS=1` to use fewer calls per report.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `port is already allocated` on `docker compose up` | Another program uses that port. Change `REDIS_HOST_PORT` / `POSTGRES_HOST_PORT` in `.env` |
+| `docker: error during connect` / `docker info` fails | Start Docker Desktop and wait for it to say "running" |
+| Report starts with "We need to produce..." | The model's thinking leaked. Check `include_reasoning = false` in `tensorzero/tensorzero.toml`, then `docker compose up --build -d tensorzero` |
+| `429 Too Many Requests` in tensorzero logs | Groq free-tier limit. Wait a minute |
+
+(Full list of every failure during the build: `docs/BUILD_LOG.md`.)
+
+## Deploying to AWS later
+
+_Filled in at Phase 8._
+
+## Results
+
+| Metric | Value |
+|---|---|
+| Red-team block rate | _Phase 5_ |
+| Golden-eval average score | _Phase 7_ |
+| Cost per report | $0 (Groq free tier) |
