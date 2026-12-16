@@ -85,6 +85,39 @@ More URLs are added as phases add them.
   - *Model gateway with fallback:* the app talks to one gateway (TensorZero), which routes to
     a big model and falls back to a small one, so swapping providers needs no code change.
 
+### Phase 1: real research with citations
+
+- **Problem it solved:** the original reports came only from the model's memory. They could be
+  out of date or made up, and you could not check where a claim came from.
+- **What changed:**
+  - `app/search.py` (new): Tavily web search, then pages are cut into chunks, the chunks are
+    ranked by meaning (embeddings), and the best ones become numbered sources.
+  - `app/agents.py`: the pipeline is now **plan → search → summarize → write → verify**.
+    The Planner splits the topic into 3-5 search questions. The Writer must cite `[n]`.
+    The Critic answers in JSON (`{"pass": ..., "issues": [...]}`) and its issues go back to the Writer.
+  - `tensorzero/tensorzero.toml` + `templates/`: new `research_json` function (temperature 0) for
+    the planner and the critic. The writer prompt requires citations.
+  - `app/memory.py`: a new `sources` table.
+- **Changes I made for the free stack:**
+  - gpt-oss writes citations as `【2】`. The prompt now says "plain `[2]` only", and the Writer
+    converts any `【2】` to `[2]` as a safety net, because the website links `[n]`.
+  - Added log lines for the planner's sub-questions and every critic verdict.
+  - `AGENT_REPORT_TRUNCATE=7000`: the critic used to see only the first 3000 characters, so it
+    always said the report was cut off.
+  - `AGENT_MAX_ITERATIONS=1`: this counts **writer runs**. With 1, the critic still reviews and
+    logs its issues, but there is no rewrite (saves tokens). Set it to `2` for one rewrite.
+- **How to check it yourself:**
+  1. In http://localhost:8000/docs, `POST /research` with `{"topic": "latest Mars missions"}`.
+  2. Poll `GET /result/{job_id}` until `done`. The report has `[1]`, `[2]`... in the text and a
+     `## Sources` list with real `https://` links at the end.
+  3. Run `docker compose logs app --tail 100 | findstr /C:"Planner" /C:"Critic"` (PowerShell) and look for
+     `Planner sub-questions: [...]` and `Critic verdict: pass=... issues=[...]`.
+- **What you should be able to explain in an interview:**
+  - *RAG:* retrieve real documents first, then let the model write only from them, with citations,
+    so every claim can be checked.
+  - *Reflection loop:* a second agent (the critic) reviews the output and returns structured JSON
+    feedback; the writer fixes exactly those issues. Bounded by a max-iterations setting.
+
 <!-- NEXT PHASE -->
 
 ## Settings in .env
