@@ -7,11 +7,21 @@ routing = ["groq_main", "groq_small"]   # big model first; small one if it fails
 
 [models.research_model.providers.groq_main]
 type = "groq"
-model_name = "llama-3.3-70b-versatile"
+model_name = "openai/gpt-oss-120b"   # open-weight model hosted on Groq (no OpenAI account)
+# gpt-oss models "think" before answering. Don't send the thinking back (the app reads the
+# first content block, which would otherwise be the thought) and keep it short to save free-tier tokens.
+extra_body = [
+  { pointer = "/include_reasoning", value = false },
+  { pointer = "/reasoning_effort", value = "low" },
+]
 
 [models.research_model.providers.groq_small]
 type = "groq"
-model_name = "llama-3.1-8b-instant"
+model_name = "openai/gpt-oss-20b"
+extra_body = [
+  { pointer = "/include_reasoning", value = false },
+  { pointer = "/reasoning_effort", value = "low" },
+]
 
 [functions.research_summarize]
 type = "chat"

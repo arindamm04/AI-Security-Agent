@@ -3,7 +3,7 @@
 services:
   redis:
     image: redis:7-alpine
-    ports: ["6379:6379"]
+    ports: ["${REDIS_HOST_PORT:-6379}:6379"]   # host port configurable in .env (clash with other projects)
 
   postgres:
     image: pgvector/pgvector:pg16          # Postgres with the vector extension pre-installed
@@ -11,7 +11,7 @@ services:
       POSTGRES_USER: dbadmin
       POSTGRES_PASSWORD: localpassword
       POSTGRES_DB: researchdb
-    ports: ["5432:5432"]
+    ports: ["${POSTGRES_HOST_PORT:-5432}:5432"]
     volumes: ["pgdata:/var/lib/postgresql/data"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U dbadmin -d researchdb"]
