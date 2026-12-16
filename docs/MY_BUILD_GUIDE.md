@@ -594,5 +594,14 @@ Then clean up what `destroy` leaves behind:
 | Metric | Value |
 |---|---|
 | Red-team block rate | **100%** (10 attacks: jailbreak + indirect, converters none + base64; 0 succeeded) |
-| Golden-eval average score | _Phase 7_ |
-| Cost per report | **$0** (Groq free tier); about 6k input + 2.4k output tokens per report |
+| Indirect-injection attempts blocked | **2 / 2** (canary never appeared) |
+| Tests | ruff clean, **28 unit/API + 3 integration tests passed**, ESLint + build OK, `terraform validate` OK |
+| Golden eval (1 topic) | citation validity **1.00**, citation coverage **0.90**, sections **1.00**, relevance **0.90** |
+| Final check report (after judge fixes) | relevance **1.0**, completeness **1.0**, hallucination risk **0.1** (lower is better), overall quality **0.6** |
+| Cost per report | **$0** (Groq free tier); about 6-7k input + 2-2.4k output tokens per report |
+| Still to do | Golden eval with `--limit 3` + `--update-baseline` after the daily Groq quota resets |
+
+## Git notes
+
+- All work is on the branch **`advanced`**. `main` is untouched (pushing to `main` deploys to AWS).
+- The answer key is connected as the remote **`answer-key`** (`git log answer-key/master` shows its phases).
