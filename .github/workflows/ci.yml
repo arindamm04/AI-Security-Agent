@@ -84,7 +84,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
-      # The original main.tf isn't fmt-clean; run `terraform fmt -recursive` once, then make this strict
-      - run: terraform fmt -check -recursive || echo "::warning::run terraform fmt -recursive"
+      - run: terraform fmt -check -recursive   # files are fmt-clean; fails if a change isn't formatted
       - run: terraform init -backend=false   # no AWS access needed just to check the code
       - run: terraform validate

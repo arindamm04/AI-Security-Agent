@@ -5,13 +5,13 @@ flowchart TD
         CF["/ -> React app (S3)\n/api/* -> ALB"]
     end
 
-    subgraph AWS["AWS VPC - us-east-1"]
+    subgraph AWS["AWS VPC - ap-southeast-2"]
         ALB["ALB\nonly accepts CloudFront"]
 
         subgraph Private["Private subnets (no public IPs)"]
             API["FastAPI API\nJWT auth - rate limit - quotas\ninjection check - SSE progress"]
             Worker["Worker service\nLangGraph agents\ntimeout - cancel - cost tracking"]
-            TZ["TensorZero sidecars\nGPT-4o -> Groq fallback"]
+            TZ["TensorZero sidecars\nGroq: gpt-oss-120b -> 20b -> qwen"]
             RT["Red team (PyRIT)\nattacks + converters + LLM judge"]
         end
 
@@ -22,7 +22,7 @@ flowchart TD
     end
 
     Web["Web search (Tavily)\n+ user-supplied URLs (SSRF-guarded)"]
-    LLM["OpenAI / Groq"]
+    LLM["Groq (free): gpt-oss-120b / gpt-oss-20b / qwen"]
     Obs["Prometheus + Grafana + Jaeger\nLangSmith traces + evals"]
     GH["GitHub Actions\nCI: lint, tests, golden evals, terraform validate\nCD: OIDC deploy with rollback"]
 

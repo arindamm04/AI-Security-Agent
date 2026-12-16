@@ -74,7 +74,7 @@ cd frontend && npm run lint && npm run build
      -var='budget_email=you@example.com' -var='admin_cidr_blocks=["YOUR.IP.ADDR.ESS/32"]'
    ```
 3. In **Secrets Manager -> research-agent/config**, replace the `REPLACE_ME` values: `GROQ_API_KEY`,
-   `TAVILY_API_KEY`, `LANGSMITH_API_KEY` (optional). `OPENAI_API_KEY` is not used and can stay empty.
+   `TAVILY_API_KEY`, `LANGSMITH_API_KEY` (optional). No OpenAI key is needed.
 4. In **GitHub -> Settings -> Secrets -> Actions**, add the Terraform outputs:
    `AWS_DEPLOY_ROLE_ARN`, `FRONTEND_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID` (and the LLM keys if you want golden evals in CI).
 5. Push to `main`. GitHub Actions builds the images, deploys API, worker and red team (rolling back on failure),

@@ -37,3 +37,7 @@ One line per command that failed during the advanced build, and how it was fixed
 | 7 | Jaeger showed no services | Not a bug: `/health` and `/metrics` aren't traced; one real request produced traces |
 | 7 | Golden eval: `completeness 0.0`, `hallucination_risk 1.0` | Judges saw only the first 1500 chars, and flagged 2026 facts as "impossible dates". Completeness judge now gets all headings; hallucination judge gets today's date |
 | 7 | Groq daily quota used up (gpt-oss-120b 0 left, gpt-oss-20b 1) | Ran golden eval with `--limit 1` only; the `--limit 3` run waits for the daily reset |
+| 8 | `git cherry-pick 7aedf18`: conflicts in `ci.yml`, `deploy.yml` | Took Phase 8 + kept `--limit 3` and `configure-aws-credentials@v5`; `terraform/main.tf` auto-merged with my region/bucket/RDS settings intact |
+| 8 | `git cherry-pick 085894d`: conflicts in `.gitignore`, `README.md` | Kept both ignore lists; took the new README and adapted it (Groq, `ap-southeast-2`, results) |
+| 8 | `bootstrap.sh` still `us-east-1` + old bucket name | Aligned with `bootstrap.bat`; `scripts/*.sh` default to `ap-southeast-2` |
+| 8 | `terraform fmt -check` exit 3 (main.tf not formatted) | `terraform fmt -recursive` (whitespace only); CI fmt check made strict |

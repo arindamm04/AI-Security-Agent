@@ -42,7 +42,6 @@ resource "aws_ecs_task_definition" "worker" {
       essential    = true
       portMappings = [{ containerPort = 3000, protocol = "tcp" }]
       secrets = [
-        { name = "OPENAI_API_KEY", valueFrom = "${aws_secretsmanager_secret.config.arn}:OPENAI_API_KEY::" },
         { name = "GROQ_API_KEY", valueFrom = "${aws_secretsmanager_secret.config.arn}:GROQ_API_KEY::" }
       ]
       logConfiguration = {

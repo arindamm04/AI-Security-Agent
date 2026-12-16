@@ -80,7 +80,7 @@ class Config:
         self.evidence_max_chars: int = int(data.get("EVIDENCE_MAX_CHARS", 12000))
 
         # Agent tuning
-        self.agent_report_truncate: int = int(data.get("AGENT_REPORT_TRUNCATE", 3000))
+        self.agent_report_truncate: int = int(data.get("AGENT_REPORT_TRUNCATE", 9000))  # critic must see the whole report
         self.agent_max_iterations: int = int(data.get("AGENT_MAX_ITERATIONS", 2))
 
         # Eval tuning
