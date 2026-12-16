@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+from datetime import UTC, datetime
 
 import httpx
 from langsmith import Client, traceable
@@ -50,6 +51,11 @@ async def _judge_once(config: Config, prompt: str) -> str:
     return body["content"][0]["text"]
 
 
+def _headings(report: str) -> str:
+    heads = [ln.strip() for ln in report.splitlines() if ln.lstrip().startswith("#")]
+    return "\n".join(heads) or "(no Markdown headings found)"
+
+
 @traceable(run_type="chain", name="eval:relevance")
 async def eval_relevance(config: Config, topic: str, report: str) -> dict:
     verdict = await _judge(
@@ -68,7 +74,9 @@ async def eval_completeness(config: Config, report: str) -> dict:
         f"Does this research report contain all four required sections: "
         f"Executive Summary, Key Findings, Analysis, and Conclusion?\n"
         f"Reply with exactly: SCORE: X/10 on the first line, then one sentence reason.\n\n"
-        f"Report:\n{report[:config.eval_report_truncate]}",
+        # The report excerpt below is truncated, so also give the judge every heading in the report
+        f"All section headings in the report:\n{_headings(report)}\n\n"
+        f"Report (start):\n{report[:config.eval_report_truncate]}",
     )
     return {"key": "completeness", "score": _parse_score(verdict), "comment": verdict[:config.eval_comment_truncate]}
 
@@ -79,6 +87,9 @@ async def eval_hallucination(config: Config, topic: str, report: str) -> dict:
         config,
         f"Check this report on '{topic}' for hallucinations — fabricated statistics, "
         f"impossible dates, or claims that contradict well-known facts.\n"
+        # Without this the judge treats anything after its training cutoff as an "impossible date"
+        f"Today's date is {datetime.now(UTC):%d %B %Y}. Events up to today are not impossible; the "
+        f"report was written from live web sources, so recent facts you don't know are not hallucinations.\n"
         f"Score: 1/10 = zero hallucinations detected, 10/10 = many hallucinations.\n"
         f"Reply with exactly: SCORE: X/10 on the first line, then list any suspicious claims.\n\n"
         f"Report:\n{report[:config.eval_report_truncate]}",

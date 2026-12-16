@@ -11,7 +11,7 @@ would print as black boxes, so `_clean` maps them to plain equivalents first.
 """
 import re
 import unicodedata
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
 from xml.sax.saxutils import escape
 
@@ -145,24 +145,31 @@ def _flowables(markdown: str, st: dict, width: float) -> list:
                 out.extend([t, Spacer(1, 8)])
             table_rows.clear()
 
+    def flush_text():
+        flush_para()
+        flush_list()
+
     for raw in markdown.replace("\r\n", "\n").split("\n"):
         line = raw.rstrip()
         stripped = line.strip()
         if stripped.startswith("|") and stripped.count("|") >= 2:
-            flush_para(); flush_list(); table_rows.append(stripped); continue
+            flush_text()
+            table_rows.append(stripped)
+            continue
         flush_table()
         if not stripped:
-            flush_para(); flush_list(); continue
+            flush_text()
+            continue
         heading = re.match(r"^(#{1,6})\s+(.*)$", stripped)
         if heading:
-            flush_para(); flush_list()
+            flush_text()
             level = len(heading.group(1))
             text = heading.group(2).strip().strip("#").strip()
             in_sources = text.lower().strip("*: ") in {"sources", "references"}
             out.append(Paragraph(_inline(text), st["h1" if level == 1 else "h2" if level == 2 else "h3"]))
             continue
         if re.fullmatch(r"[-*_]{3,}", stripped):
-            flush_para(); flush_list()
+            flush_text()
             out.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#d1d5db"),
                                   spaceBefore=4, spaceAfter=8))
             continue
@@ -176,7 +183,7 @@ def _flowables(markdown: str, st: dict, width: float) -> list:
             items.append((bullet or number).group(1))
             continue
         if in_sources and re.match(r"^\[\d+\]", stripped):
-            flush_para(); flush_list()
+            flush_text()
             out.append(Paragraph(_inline(stripped), st["source"]))
             continue
         if items and raw[:1].isspace():
@@ -184,7 +191,8 @@ def _flowables(markdown: str, st: dict, width: float) -> list:
             continue
         flush_list()
         para.append(stripped)
-    flush_para(); flush_list(); flush_table()
+    flush_text()
+    flush_table()
     return out
 
 
@@ -195,7 +203,7 @@ def render_report_pdf(title: str, content: str) -> bytes:
                             topMargin=margin, bottomMargin=margin, title=_clean(title)[:200],
                             author="Research Agent")
     st = _styles()
-    created = datetime.now(timezone.utc).strftime("%d %b %Y, %H:%M UTC")
+    created = datetime.now(UTC).strftime("%d %b %Y, %H:%M UTC")
     story = [
         Paragraph(escape(_clean(title)), st["title"]),
         Paragraph(f"Research report &middot; generated {created}", st["meta"]),

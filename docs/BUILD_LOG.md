@@ -31,3 +31,9 @@ One line per command that failed during the advanced build, and how it was fixed
 | 6 | `git cherry-pick 7524343`: conflicts in `.env.example`, `app/cache.py` | Merged env blocks with free-tier values (`WORKER_CONCURRENCY=1`, prices `0`); cache.py rewritten (my side was only import order) |
 | 6 | New `app/worker.py` creates its own Redis client (same 5 s timeout bug as Phase 2) | `socket_timeout=30` in `app/worker.py`; worker added to the local build override |
 | 6 | Critic: "report cites [5],[7],[8] but Sources lists only [1],[2]" | Report was 7933 chars, critic saw 7000. `AGENT_REPORT_TRUNCATE=9000` |
+| 7 | `git cherry-pick 6fe518b`: conflicts in `app/agents.py`, `app/output.py`, `app/worker.py` | Kept Phase 7's stricter critic check + my log line; kept my PDF imports; kept Prometheus/tracing startup + my Redis `socket_timeout` |
+| 7 | `ruff check .`: 11 errors, all in my `app/pdf.py` (semicolons, `timezone.utc`) | Rewrote with a `flush_text()` helper and `datetime.UTC` |
+| 7 | Integration tests use `localhost:5432` | This PC uses 5433: `TEST_DATABASE_URL=postgresql://dbadmin:localpassword@localhost:5433/researchdb` |
+| 7 | Jaeger showed no services | Not a bug: `/health` and `/metrics` aren't traced; one real request produced traces |
+| 7 | Golden eval: `completeness 0.0`, `hallucination_risk 1.0` | Judges saw only the first 1500 chars, and flagged 2026 facts as "impossible dates". Completeness judge now gets all headings; hallucination judge gets today's date |
+| 7 | Groq daily quota used up (gpt-oss-120b 0 left, gpt-oss-20b 1) | Ran golden eval with `--limit 1` only; the `--limit 3` run waits for the daily reset |
