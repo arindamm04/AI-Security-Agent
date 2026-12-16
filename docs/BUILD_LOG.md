@@ -22,3 +22,4 @@ One line per command that failed during the advanced build, and how it was fixed
 | 4 | Pinned CDN IPs via `extra_hosts`: worked briefly, then that node went slow too; `lookup auth.docker.io: no such host` once | Network too unstable for IP pins. Wheels downloaded on the host (`.local-build/`, git-ignored) + override Dockerfile |
 | 4 | Local build: `No matching distribution found for uvloop` | pip on Windows skips Linux-only packages; download `uvloop` explicitly (in `refresh-wheels.sh`) |
 | 4 | Stopped build commands kept running in Docker (orphan `docker-compose.exe` processes) | Stopped those processes by PID |
+| 4 | PDF download: black boxes, raw `##`/`**`, words cut mid-line, title off the page (reported by me) | New `app/pdf.py` (ReportLab Platypus): Markdown -> headings/lists/tables/links, word wrap, page numbers, unsupported characters mapped |

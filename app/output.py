@@ -2,34 +2,16 @@ import asyncio
 import difflib
 import hashlib
 from datetime import datetime
-from io import BytesIO
-
-from reportlab.lib.pagesizes import A4
-from reportlab.pdfgen import canvas
 
 from app.config import Config
 from app.memory import _model
+from app.pdf import render_report_pdf
 from app.pool import get_pool
 
 
 def generate_pdf(title: str, content: str) -> bytes:
-    buffer = BytesIO()
-    c = canvas.Canvas(buffer, pagesize=A4)
-    width, height = A4
-    c.setFont("Helvetica-Bold", 16)
-    c.drawString(50, height - 50, title[:80])
-    c.setFont("Helvetica", 10)
-    y = height - 80
-    for line in content.split("\n"):
-        for chunk in [line[i:i + 95] for i in range(0, max(len(line), 1), 95)]:
-            if y < 60:
-                c.showPage()
-                y = height - 50
-            c.drawString(50, y, chunk)
-            y -= 14
-    c.save()
-    buffer.seek(0)
-    return buffer.read()
+    # Proper layout (wrapping, Markdown headings/lists/tables, links, safe characters): see app/pdf.py
+    return render_report_pdf(title, content)
 
 
 def generate_json_report(topic: str, report: str, report_id: str, created_at: datetime) -> dict:

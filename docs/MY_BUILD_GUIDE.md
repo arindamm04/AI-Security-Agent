@@ -206,6 +206,11 @@ More URLs are added as phases add them.
 - **Changes I made:**
   - `JWT_SECRET` was generated randomly and written into `.env` (never printed).
     `ADMIN_EMAILS` = your email, `DAILY_REPORT_QUOTA=20`.
+  - **Better PDF download** (`app/pdf.py`, new): the old PDF printed raw Markdown (`##`, `**`), cut
+    words in half, and showed black boxes for characters like `≈`, `→` or special hyphens. Now the
+    report Markdown becomes real headings, bullet lists, tables and clickable source links, with
+    proper word wrapping, a wrapped title and page numbers. Characters the PDF font can't draw are
+    replaced with plain ones (`≈` becomes `~`, `→` becomes `->`).
   - Wiped the local test database (`docker compose down -v`) because old reports had no owner.
   - `app/Dockerfile`: installs the **CPU-only PyTorch** first. Before, pip downloaded the GPU version
     (several GB) on every rebuild.
@@ -216,7 +221,7 @@ More URLs are added as phases add them.
     `.local-build/app.Dockerfile`, which installs from that folder. See "Slow Docker builds" below.
 - **How to check it yourself:**
   1. Open http://localhost:5173. You are sent to the login page. Sign up with your admin email.
-  2. Run one report. It shows under **My Reports**.
+  2. Run one report. It shows under **My Reports**. Download the PDF: clean headings, bullets and links.
   3. In a private browser window, sign up as a second user. That user sees **no** reports, and
      opening your report's URL gives "not found".
   4. Without logging in: `curl -i http://localhost:8000/reports` gives `401`.
