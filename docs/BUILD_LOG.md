@@ -13,3 +13,7 @@ One line per command that failed during the advanced build, and how it was fixed
 | 1 | Report cited as `【2】` (gpt-oss style), 0 plain `[n]` citations | Tightened writer prompt + normalize `【n】`/`【n†...】` to `[n]` in `WriterAgent` |
 | 1 | No planner/critic lines in logs | Added `logger.info` for planner sub-questions and every critic verdict |
 | 1 | Critic said the report "ends abruptly / no Conclusion" | Critic only saw the first 3000 chars. Set `AGENT_REPORT_TRUNCATE=7000` |
+| 2 | `npm run lint`: `Missing script: "lint"` | ESLint is only added in Phase 7; checked `npm run build` (includes `tsc` type check) instead |
+| 2 | `docker compose up --build`: frontend `npm run build` exit code 127 | No `.dockerignore`: Windows `node_modules` overwrote the Linux ones in the image. Added `.dockerignore` (also keeps `.env`, `venv`, `.git` out of images) |
+| 2 | `npm run build` on Windows modified tracked `frontend/tsconfig.tsbuildinfo` | `git checkout` it; a build artifact (the answer key stops tracking it later) |
+| 2 | `/stream/<id>` died with `redis.exceptions.TimeoutError: Timeout reading from redis:6379` | redis-py 8 defaults `socket_timeout=5`; SSE blocks 15 s. Set `socket_timeout=30` in `app/main.py` |

@@ -143,7 +143,9 @@ async def _emit_progress(job_id: str, stage: str, status: str, detail: str = "")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global redis_client, graph
-    redis_client = await aioredis.from_url(config.redis_url, decode_responses=True)
+    # redis-py 8 defaults socket_timeout to 5 s, which breaks blocking reads (SSE XREAD waits 15 s,
+    # the job consumer 5 s). Allow longer than any BLOCK we use.
+    redis_client = await aioredis.from_url(config.redis_url, decode_responses=True, socket_timeout=30)
     await init_pool(config)
     await db_migrate(config)
     graph = build_graph(config, emit=_emit_progress)
