@@ -21,7 +21,7 @@ Runs entirely on a laptop with Docker, on free services. **No OpenAI key, no AWS
 
 - [What it does](#what-it-does) · [Architecture](#architecture) · [Security](#security-the-main-event)
 - [Red team results](#red-team-attacking-my-own-app) · [Reliability](#reliability-and-cost) · [Testing & ops](#testing-evaluation-and-monitoring)
-- [Cloud architecture](#cloud-architecture-terraform-written-and-validated-not-running) · [Run it locally](#run-it-locally) · [What I would do next](#honest-limitations-and-what-id-do-next)
+- [Cloud architecture](#cloud-architecture-terraform-deployed-once-then-deliberately-torn-down) · [Run it locally](#run-it-locally) · [Tech stack](#tech-stack)
 
 ---
 
@@ -196,24 +196,7 @@ cd frontend && npm run lint && npm run build
 python evals/run_golden.py --limit 3             # quality vs baseline (uses LLM credits)
 ```
 
-## Honest limitations and what I'd do next
+## Tech stack
 
-- The local guardrail is a keyword list, which the crescendo attack showed is not enough. Next: the ML
-  injection classifier (`INJECTION_MODEL`, already supported) or Bedrock Guardrails.
-- The red-team sample is small (26 attacks across two runs). A larger matrix with every converter is the next step.
-- No password reset or email verification — that needs an email provider.
-- JWTs live in `localStorage` and carry the role until they expire, so a demoted admin keeps access for up to
-  24 hours. httpOnly cookies, refresh tokens and a revocation list would fix both.
-- The load test (`loadtest/locustfile.py`, 50 users) is written but unrun: it would exhaust the free LLM tier in
-  minutes. It needs a paid key or a mock model.
-
-## Built on
-
-Started from [data-guru0/AI-Security-Project](https://github.com/data-guru0/AI-Security-Project) and extended in
-nine phases — local-first config, RAG with citations, the React frontend, security hardening, user accounts,
-the red team, reliability and cost, tests/evals/observability, and the production cloud design.
-Every phase, every failure and the fix is written up in
-[docs/MY_BUILD_GUIDE.md](docs/MY_BUILD_GUIDE.md) and [docs/BUILD_LOG.md](docs/BUILD_LOG.md).
-
-**Stack:** Python · FastAPI · LangGraph · TensorZero · Groq · Tavily · Redis · Postgres + pgvector ·
+ Python · FastAPI · LangGraph · TensorZero · Groq · Tavily · Redis · Postgres + pgvector ·
 React · TypeScript · Tailwind · Docker Compose · PyRIT · Prometheus · Grafana · Jaeger · Terraform · GitHub Actions
