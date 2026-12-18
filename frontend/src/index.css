@@ -1,12 +1,18 @@
 @import "tailwindcss";
 
-/* Readable typography for the rendered Markdown report */
-.report h2 { @apply mt-6 mb-2 text-lg font-semibold text-sky-300; }
-.report h3 { @apply mt-4 mb-1 font-semibold; }
-.report p { @apply my-2 leading-7; }
-.report ul { @apply my-2 list-disc pl-6; }
-.report ol { @apply my-2 list-decimal pl-6; }
+/* Readable typography for the rendered Markdown report, on a light surface */
+.report h1 { @apply mt-6 mb-2 text-xl font-semibold text-slate-900; }
+.report h2 { @apply mt-6 mb-2 text-lg font-semibold text-slate-900; }
+.report h3 { @apply mt-4 mb-1 font-semibold text-slate-900; }
+.report p { @apply my-2 leading-7 text-slate-700; }
+.report ul { @apply my-2 list-disc pl-6 text-slate-700; }
+.report ol { @apply my-2 list-decimal pl-6 text-slate-700; }
 .report li { @apply my-1; }
-.report table { @apply my-3 w-full text-sm; }
-.report th, .report td { @apply border border-slate-700 px-2 py-1; }
-.report a.cite { @apply text-sky-400 no-underline hover:underline; }
+.report strong { @apply font-semibold text-slate-900; }
+.report code { @apply rounded bg-slate-100 px-1 py-0.5 text-[0.85em] text-slate-800; }
+.report blockquote { @apply my-3 border-l-4 border-slate-200 pl-3 text-slate-600 italic; }
+.report table { @apply my-3 w-full overflow-hidden rounded-lg text-sm; }
+.report th { @apply border border-slate-200 bg-slate-50 px-2 py-1 text-left font-semibold text-slate-700; }
+.report td { @apply border border-slate-200 px-2 py-1 text-slate-700; }
+.report a { @apply text-indigo-600 hover:underline; }
+.report a.cite { @apply font-medium text-indigo-600 no-underline hover:underline; }

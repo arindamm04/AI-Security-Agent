@@ -32,13 +32,13 @@ export function ReportView({ report, sources }: { report: string; sources: Sourc
 
 export function SourcesPanel({ sources }: { sources: Source[] }) {
   return (
-    <section className="rounded-lg border border-slate-800 bg-slate-900 p-4">
-      <h2 className="mb-2 font-semibold text-sky-300">Sources</h2>
-      <ol className="space-y-1 text-sm">
+    <section className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+      <h2 className="mb-2 text-sm font-semibold text-slate-900">Sources</h2>
+      <ol className="space-y-1.5 text-sm">
         {sources.map((s) => (
-          <li key={s.id} id={`source-${s.id}`} className="target:rounded target:bg-sky-950">
-            <span className="mr-2 text-slate-400">[{s.id}]</span>
-            <a className="text-sky-400 hover:underline" href={s.url} target="_blank" rel="noreferrer noopener">
+          <li key={s.id} id={`source-${s.id}`} className="scroll-mt-24 rounded px-1 target:bg-indigo-100">
+            <span className="mr-2 font-medium text-slate-400">[{s.id}]</span>
+            <a className="text-indigo-600 hover:underline" href={s.url} target="_blank" rel="noreferrer noopener">
               {s.title}
             </a>
           </li>
