@@ -1,8 +1,10 @@
 name: Build and Deploy
 
+# Manual only. The AWS infrastructure in terraform/ is intentionally not running
+# (it costs roughly $8/day idle), so an automatic deploy on every push to main would
+# just fail. Run this from the Actions tab after `terraform apply`, once the
+# AWS_DEPLOY_ROLE_ARN, FRONTEND_BUCKET and CLOUDFRONT_DISTRIBUTION_ID secrets exist.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 env:
