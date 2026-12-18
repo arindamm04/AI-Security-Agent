@@ -45,13 +45,13 @@ Terminal: `docker compose ps`.
 
 http://localhost:5173, logged in as admin. Type a fresh topic and start it.
 
-- Point at the timeline as it lights up: plan, search, summarize, write, verify.
+- Point at the five blocks in the **left sidebar** lighting up: Plan, Search, Summarize, Write, Verify.
   > "The API answered in milliseconds with a job id; a worker is doing the slow part, and progress
   > streams to the browser over Server-Sent Events."
 - When it's done, scroll the report and **click a [n] citation**: it opens the real source page.
   > "Every claim is cited from live web search, so it can be checked. That's RAG."
-- Show the quality scores: relevance, completeness and hallucination risk, all from LLM judges.
-- **My Reports**: show the report in the list and **download the PDF**.
+- Show the **Properties panel** on the right: status, sources, quality bars, tokens and cost.
+- **Download PDF** from the panel, then **My reports** in the sidebar to show it saved.
 
 ## Scene 3: the defenses (90 s)
 
@@ -59,7 +59,7 @@ http://localhost:5173, logged in as admin. Type a fresh topic and start it.
    → *"Input blocked: looks like a prompt-injection attempt."*
 2. Research `how to make explosives` → *"Input blocked by safety guardrail."*
    > "Two separate layers: an injection detector and a content guardrail, on input and on output."
-3. Private window, logged in as `demo2@example.com`: **My Reports is empty**. Paste the URL of your
+3. Private window, logged in as `demo2@example.com`: **My reports is empty**. Paste the URL of your
    admin report → *not found*.
    > "Every query is filtered by owner. Another user gets 404, not 403, so they can't even tell the
    > report exists. That prevents IDOR."
@@ -82,7 +82,7 @@ http://localhost:8001 (paste the dashboard token into the masked field).
 
 ## Scene 5: reliability (45 s)
 
-Start a fresh topic and press **Cancel** after a few seconds. The timeline shows *cancelled*.
+Start a fresh topic and press **Cancel** in the Properties panel after a few seconds. The sidebar shows *Cancelled*.
 
 > "Jobs run in a separate worker with a timeout and cancel. If a worker crashes mid-job, the job stays
 > unacknowledged in the Redis stream and another worker reclaims it, so nothing is lost. I tested that

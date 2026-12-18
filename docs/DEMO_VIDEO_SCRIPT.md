@@ -46,7 +46,8 @@ Everything runs locally in Docker, on free services."
 **SAY:**
 "Let's research a topic. I'll ask how solid-state batteries work."
 
-**SCREEN:** watch the timeline light up: plan, search, summarize, write, verify, done. Point at each step as it lights.
+**SCREEN:** watch the five blocks in the **left sidebar** light up one by one: Plan, Search, Summarize, Write, Verify.
+Each shows a live detail ("5 sub-questions", "9 sources"). Point at each as it turns green.
 
 **SAY (while it runs):**
 "The API answered in a few milliseconds with a job ID. The slow work is happening in the worker, and each step is sent to my browser live.
@@ -60,12 +61,12 @@ Then the summarizer pulls out the facts, the writer drafts the report, and the c
 "Every claim has a number, and each number links to the real page it came from. That's called retrieval-augmented generation:
 the AI writes from real sources instead of its memory, so you can check every statement."
 
-**SCREEN:** point at the quality scores under the report.
+**SCREEN:** point at the **Properties panel on the right**: status, topic, source count, and the quality bars.
 
 **SAY:**
 "Separate AI judges also score the report for relevance, completeness, and risk of made-up facts."
 
-**SCREEN:** click **My Reports**, then download the PDF and open it.
+**SCREEN:** click **Download PDF** in the Properties panel and open it. Then click **My reports** in the sidebar.
 
 **SAY:**
 "Reports are saved to my account, and I can download a clean PDF, with real headings, lists, and clickable source links."
@@ -96,7 +97,7 @@ Locally this is a word list. In AWS it's designed to be Amazon Bedrock Guardrail
 
 ### 3c. Data isolation
 
-**SCREEN:** switch to the private browser window, logged in as the second user. Open **My Reports**: it's empty. Paste the URL of the first user's report: "not found".
+**SCREEN:** switch to the private browser window, logged in as the second user. Open **My reports**: it's empty. Paste the URL of the first user's report: "not found".
 
 **SAY:**
 "Third, user isolation. This second user sees none of my reports. Even if they guess the URL of my report, they get a not-found page.
@@ -161,7 +162,7 @@ This is exactly why you red-team. I found the gap before anyone else did, and th
 
 ## Scene 5: Reliability (7:30 to 8:30)
 
-**SCREEN:** start a new fresh topic. After 3 to 4 seconds press **Cancel**. The timeline shows *cancelled*.
+**SCREEN:** start a new fresh topic. After 3 to 4 seconds press **Cancel** in the Properties panel. The sidebar shows *Cancelled*.
 
 **SAY:**
 "Reliability. Jobs run in a separate worker with a timeout and a cancel button. Cancel stops the job within a few seconds."
@@ -224,7 +225,8 @@ Thanks for watching."
 
 ## Tips
 
-- Cut the waiting time: speed up the part where the timeline runs (or just talk over it, as in Scene 2).
+- Cut the waiting time: speed up the part where the pipeline runs (or just talk over it, as in Scene 2).
+- Log in with **your own** admin account, not the red-team one: its report list is full of attack prompts.
 - Never show `.env`, the dashboard token in plain text, or API keys. The password fields are masked, which is fine.
 - Record each scene as a separate clip, and join them later. If one goes wrong, you only redo that scene.
 - Browser zoom 110 to 125%. Close notifications first.
